@@ -8,19 +8,23 @@ import os
 import sys
 from pathlib import Path
 
-from meal_agent import smoke
+from meal_agent import evals, smoke
 from meal_agent.tracing import session, traced
 
 # Add new tasks here, e.g. "shop" for the full plan -> cart -> checkout run.
 TASKS = {
     "smoke": lambda args, out: smoke.capture(args["store_url"], out),
+    "eval": lambda args, out: evals.run(out),
 }
+# Tasks that create their own root spans (one trace per agent run) instead of one per task.
+OWN_TRACES = {"eval"}
 
 
 def run(task: str, args: dict, out: Path) -> list[str]:
     out.mkdir(parents=True, exist_ok=True)
     with session():
-        files = traced("meal_agent", "agent", TASKS[task])(args, out)
+        task_fn = TASKS[task] if task in OWN_TRACES else traced("meal_agent", "agent", TASKS[task])
+        files = task_fn(args, out)
     (out / "result.json").write_text(json.dumps({"task": task, "files": files}), encoding="utf-8")
     return files
 

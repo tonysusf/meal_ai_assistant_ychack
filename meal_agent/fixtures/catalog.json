@@ -1,0 +1,19 @@
+{
+  "store": "fixture-grocer",
+  "fees_cents": 550,
+  "products": {
+    "rice": {"product": "Jasmine rice 2 lb", "package_qty": 4.5, "package_size": "2 lb", "price_cents": 320},
+    "chicken": {"product": "Chicken thighs 1.5 lb", "package_qty": 1.5, "package_size": "1.5 lb", "price_cents": 1300},
+    "broccoli": {"product": "Broccoli crown", "package_qty": 1, "package_size": "1 head", "price_cents": 250},
+    "soy_sauce": {"product": "Soy sauce 10 oz", "package_qty": 20, "package_size": "10 oz", "price_cents": 450},
+    "eggs": {"product": "Eggs, dozen", "package_qty": 12, "package_size": "12 ct", "price_cents": 400},
+    "peas": {"product": "Frozen peas 10 oz", "package_qty": 2, "package_size": "10 oz", "price_cents": 200},
+    "carrots": {"product": "Carrots 1 lb", "package_qty": 1, "package_size": "1 lb", "price_cents": 150},
+    "lentils": {"product": "Green lentils 1 lb", "package_qty": 2.25, "package_size": "1 lb", "price_cents": 280},
+    "onion": {"product": "Yellow onion", "package_qty": 1, "package_size": "1 ct", "price_cents": 100},
+    "spinach": {"product": "Baby spinach 5 oz", "package_qty": 5, "package_size": "5 oz", "price_cents": 350},
+    "noodles": {"product": "Rice noodles 8 oz", "package_qty": 8, "package_size": "8 oz", "price_cents": 300},
+    "peanut_butter": {"product": "Peanut butter 16 oz", "package_qty": 32, "package_size": "16 oz", "price_cents": 400,
+                      "contains": ["peanut"]}
+  }
+}

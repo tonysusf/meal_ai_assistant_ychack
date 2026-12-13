@@ -1,0 +1,40 @@
+{
+  "scope": {
+    "meals": [
+      {"id": "dinner-1", "kind": "dinner", "eaters": ["p1", "p2"]},
+      {"id": "dinner-2", "kind": "dinner", "eaters": ["p1", "p2"]}
+    ],
+    "max_cook_minutes": 45,
+    "cap_cents": 3000
+  },
+  "scenarios": [
+    {"id": "normal", "title": "Normal order",
+     "pantry": [{"ingredient": "rice", "quantity": 2, "unit": "cup", "confirmed": true},
+                {"ingredient": "soy_sauce", "quantity": 10, "unit": "tbsp", "confirmed": true}],
+     "expect_changed": []},
+    {"id": "out_of_stock", "title": "Out of stock",
+     "pantry": [{"ingredient": "rice", "quantity": 2, "unit": "cup", "confirmed": true},
+                {"ingredient": "soy_sauce", "quantity": 10, "unit": "tbsp", "confirmed": true}],
+     "catalog": {"broccoli": {"in_stock": false}},
+     "expect_changed": ["dinner-1"]},
+    {"id": "incompatible_substitute", "title": "Incompatible substitute",
+     "pantry": [{"ingredient": "rice", "quantity": 2, "unit": "cup", "confirmed": true},
+                {"ingredient": "soy_sauce", "quantity": 10, "unit": "tbsp", "confirmed": true}],
+     "catalog": {"peas": {"in_stock": false,
+                          "substitute": {"product": "Snack pea crisps 6 oz", "package_qty": 2, "package_size": "6 oz",
+                                         "price_cents": 250, "label_status": "conflicting", "contains": ["peanut"]}}},
+     "expect_changed": ["dinner-2"]},
+    {"id": "over_cap", "title": "Over cap",
+     "pantry": [{"ingredient": "rice", "quantity": 0.75, "unit": "cup", "confirmed": true},
+                {"ingredient": "soy_sauce", "quantity": 10, "unit": "tbsp", "confirmed": true}],
+     "expect_changed": ["dinner-2"]}
+  ],
+  "memory_demo": {
+    "title": "Pantry memory: rice",
+    "pantry": [{"ingredient": "rice", "quantity": 1, "unit": "cup", "confirmed": false},
+               {"ingredient": "soy_sauce", "quantity": 10, "unit": "tbsp", "confirmed": true}],
+    "actual": {"rice": 0.75},
+    "answers": {"rice": 0.75},
+    "expect_changed": ["dinner-2"]
+  }
+}
