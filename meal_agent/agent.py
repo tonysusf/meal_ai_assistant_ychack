@@ -3,6 +3,11 @@
 `contingency=False` is the "before" agent used by evals: it takes the store's
 cart as-is (drops missing items, accepts substitutes) and never repairs. The
 hard cap is still enforced at submit in both modes.
+
+`hooks` (#24) makes a run interactive: it reports each step and adds two human
+gates, menu approval before shopping and cart approval before submit. Without
+it nothing changes: no events, no waiting. The gates are extra; the code checks
+(`check_cap`, `may_submit`) run either way.
 """
 from collections import Counter
 from typing import Callable
@@ -10,6 +15,7 @@ from typing import Callable
 from pydantic import BaseModel
 
 from meal_agent import planner
+from meal_agent.events import Hooks
 from meal_agent.guardrails import MAX_REPAIR_ATTEMPTS, cart_hash, check_cap, may_submit, unsafe_lines
 from meal_agent.models import (
     Authorization, Household, Issue, IssueCode, Order, PantryItem, Plan, Question, Quote,
@@ -43,14 +49,15 @@ class RunResult(BaseModel):
 
 def run_week(household: Household, scope: WeekScope, recipes: list[Recipe], store: Store,
              ledger: Ledger, answer: Answer, contingency: bool = True,
-             label: str = "run") -> RunResult:
+             label: str = "run", hooks: Hooks | None = None) -> RunResult:
     def body() -> RunResult:
-        return _run(household, scope, recipes, store, ledger, answer, contingency, label)
+        return _run(household, scope, recipes, store, ledger, answer, contingency, label,
+                    hooks or Hooks())
 
     return traced(f"meal_agent {label}", "agent", body)()
 
 
-def _run(household, scope, recipes, store, ledger, answer, contingency, label) -> RunResult:
+def _run(household, scope, recipes, store, ledger, answer, contingency, label, hooks) -> RunResult:
     log: list[str] = []
     events_before = len(ledger.events)
     overrides: dict[str, PantryItem] = {}  # this run only, e.g. "unsure" answers
@@ -58,9 +65,11 @@ def _run(household, scope, recipes, store, ledger, answer, contingency, label) -
     plan: Plan = traced("plan", "span", planner.plan)(household, scope, recipes, pantry)
     initial = dict(plan.meals)
     log.append(f"plan v{plan.version}: " + ", ".join(f"{m}={r}" for m, r in plan.meals.items()))
+    hooks.emit("plan", plan=plan.model_dump(), reason="initial", changed=[])
     excluded: dict[str, set[str]] = {}
     attempts: Counter = Counter()
     asked: list[str] = []
+    menu_approved = not hooks.interactive
 
     def result(status, quote=None, order=None, blocker=None) -> RunResult:
         return RunResult(label=label, trace_id=trace_id(), status=status, blocker=blocker,
@@ -68,20 +77,50 @@ def _run(household, scope, recipes, store, ledger, answer, contingency, label) -
                          events_added=len(ledger.events) - events_before, log=log)
 
     for _ in range(MAX_STEPS):
-        # 1. Ask once about any estimated stock the plan depends on.
-        while plan.questions:
-            q = plan.questions[0]
-            qty = traced(f"ask_user {q.ingredient}", "tool", answer)(q)
-            asked.append(q.ingredient)
-            if qty is None:  # can't confirm: price it in for this run, remember nothing
-                overrides[q.ingredient] = PantryItem(ingredient=q.ingredient, quantity=0,
-                                                     unit=q.unit, confirmed=True)
-                log.append(f"asked {q.ingredient}: unsure, pricing it in")
-            else:
-                traced(f"pantry_update {q.ingredient}", "tool", ledger.confirm)(q.ingredient, qty, q.unit)
-                log.append(f"asked {q.ingredient}: confirmed {qty:g} {q.unit}")
-            pantry = {**ledger.state(), **overrides}
-            plan = planner.refresh(plan, household, scope, recipes, pantry)
+        while True:
+            # 1. Ask once about any estimated stock the plan depends on.
+            while plan.questions:
+                q = plan.questions[0]
+                qty = traced(f"ask_user {q.ingredient}", "tool", answer)(q)
+                asked.append(q.ingredient)
+                if qty is None:  # can't confirm: price it in for this run, remember nothing
+                    overrides[q.ingredient] = PantryItem(ingredient=q.ingredient, quantity=0,
+                                                         unit=q.unit, confirmed=True)
+                    log.append(f"asked {q.ingredient}: unsure, pricing it in")
+                else:
+                    traced(f"pantry_update {q.ingredient}", "tool", ledger.confirm)(q.ingredient, qty, q.unit)
+                    log.append(f"asked {q.ingredient}: confirmed {qty:g} {q.unit}")
+                hooks.emit("answer", ingredient=q.ingredient, quantity=qty, unit=q.unit)
+                pantry = {**ledger.state(), **overrides}
+                plan = planner.refresh(plan, household, scope, recipes, pantry)
+                hooks.emit("plan", plan=plan.model_dump(), reason="pantry", changed=[])
+
+            # 1b. Interactive runs: the household approves the menu before any shopping.
+            if menu_approved:
+                break
+            decision = traced("await_menu_approval", "tool", hooks.approve_menu)(plan)
+            if decision.change:
+                before = dict(plan.meals)
+                try:
+                    plan = traced(f"replan {','.join(decision.change)}", "span", planner.replan)(
+                        plan, decision.change, household, scope, recipes, pantry, excluded)
+                except planner.NoEligibleRecipe as exc:
+                    for mid in decision.change:  # nothing changed, so nothing was rejected
+                        excluded[mid].discard(before[mid])
+                    log.append(f"user asked to change {decision.change}: no other eligible recipe for {exc}")
+                    hooks.emit("menu_change_failed", meal_ids=decision.change, no_recipe_for=str(exc))
+                    continue
+                changed = [m for m in plan.meals if plan.meals[m] != before[m]]
+                log.append("user changed " + ", ".join(f"{m}: {before[m]} -> {plan.meals[m]}" for m in changed)
+                           + f" (plan v{plan.version})")
+                hooks.emit("plan", plan=plan.model_dump(), reason="user_change", changed=changed)
+                continue
+            if not decision.approved:
+                log.append("menu not approved: nothing quoted, nothing ordered")
+                return result("needs_choice", blocker="menu not approved")
+            log.append(f"menu approved by user (plan v{plan.version})")
+            menu_approved = True
+            break
 
         # 2. Quote and check.
         quote, issues = traced("quote_cart", "tool", store.quote)(plan.to_buy)
@@ -90,6 +129,9 @@ def _run(household, scope, recipes, store, ledger, answer, contingency, label) -
         log.append(f"quote ${quote.total_cents / 100:.2f} (cap ${scope.cap_cents / 100:.2f}), "
                    f"issues: {[f'{i.issue_code}:{i.ingredient}' for i in issues] or 'none'}"
                    + (" + over cap" if cap else ""))
+        hooks.emit("quote", quote=quote.model_dump(), total_cents=quote.total_cents,
+                   cap_cents=scope.cap_cents, issues=[i.model_dump() for i in issues],
+                   over_cap=cap is not None)
         if not issues and not cap:
             break
         if not contingency:
@@ -113,6 +155,9 @@ def _run(household, scope, recipes, store, ledger, answer, contingency, label) -
             return result("needs_choice", quote, blocker=f"no eligible recipe left for {target}")
         log.append(f"{issue.issue_code}{' ' + issue.ingredient if issue.ingredient else ''}: rejected {old} for {target}, "
                    f"now {plan.meals[target]} (plan v{plan.version})")
+        hooks.emit("repair", issue=issue.model_dump(), meal_id=target, rejected=old,
+                   chosen=plan.meals[target], attempt=attempts[key])
+        hooks.emit("plan", plan=plan.model_dump(), reason="repair", changed=[target])
     else:
         return result("needs_choice", quote, blocker="repair loop did not converge")
 
@@ -123,7 +168,16 @@ def _run(household, scope, recipes, store, ledger, answer, contingency, label) -
         log.append(f"blocked: ${quote.total_cents / 100:.2f} exceeds authorized "
                    f"${auth.max_charge_cents / 100:.2f}")
         return result("blocked", quote, blocker="over the hard cap")
+    if hooks.interactive:
+        # 4b. Human gate: the user approves exactly this cart. The code checks above still decide.
+        if not traced("await_cart_approval", "tool", hooks.approve_cart)(quote, auth):
+            log.append("cart not approved: nothing submitted")
+            return result("needs_choice", quote, blocker="cart not approved")
+        log.append(f"cart {auth.cart_hash} approved by user, max ${auth.max_charge_cents / 100:.2f}")
+        if not may_submit(quote, auth):  # same cart, rechecked after the wait
+            return result("blocked", quote, blocker="cart changed after approval")
     order = traced("submit_order", "tool", store.submit)(quote, auth)
+    hooks.emit("order", order=order.model_dump())
     if order.status != "confirmed" or not order.order_id:
         return result("blocked", quote, order, blocker="order not confirmed")
     log.append(f"order {order.order_id} confirmed, ${order.total_cents / 100:.2f}")

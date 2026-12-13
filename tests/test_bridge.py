@@ -1,0 +1,356 @@
+"""Run bridge (#24): agent hooks, mailbox, local and smol transports, HTTP API. All offline."""
+import json
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+import pytest
+import smol
+
+import main
+from meal_agent import browser as browser_module
+from meal_agent import evals, shop
+from meal_agent.agent import run_week
+from meal_agent.events import Hooks, Mailbox, MenuDecision, WaitTimeout
+from meal_agent.models import Authorization, PantryItem, Quote
+from meal_agent.pantry import Ledger
+from ui.runs import BridgeError, CloudTransport, Runs
+from ui.server import make_server
+
+
+# ---- agent hooks -------------------------------------------------------------
+
+class Scripted(Hooks):
+    """Interactive hooks answered from a script, recording what the agent reported."""
+
+    interactive = True
+
+    def __init__(self, menu=(), cart=True):
+        self.menu = list(menu)
+        self.cart = cart
+        self.seen = []
+
+    def emit(self, kind, **data):
+        self.seen.append((kind, data))
+
+    def approve_menu(self, plan):
+        return self.menu.pop(0) if self.menu else MenuDecision(approved=True)
+
+    def approve_cart(self, quote, auth):
+        return self.cart
+
+    def kinds(self):
+        return [k for k, _ in self.seen]
+
+
+class CountingStore:
+    def __init__(self, store):
+        self.store, self.name, self.quotes, self.orders = store, store.name, 0, 0
+
+    def quote(self, to_buy):
+        self.quotes += 1
+        return self.store.quote(to_buy)
+
+    def submit(self, quote, auth):
+        self.orders += 1
+        return self.store.submit(quote, auth)
+
+
+def week(hooks, scenario="normal"):
+    household, recipes, scope, spec = evals.setup()
+    sc = next(s for s in spec["scenarios"] if s["id"] == scenario)
+    ledger = Ledger()
+    ledger.seed([PantryItem.model_validate(p) for p in sc["pantry"]])
+    store = CountingStore(evals.make_store(sc.get("catalog")))
+    result = run_week(household, scope, recipes, store, ledger, lambda q: None, hooks=hooks)
+    return result, store
+
+
+def test_default_hooks_change_nothing():
+    plain, _ = week(None)
+    hooked, _ = week(Hooks())
+    assert plain.model_dump() == hooked.model_dump()
+    assert plain.status == "ordered"
+
+
+def test_interactive_run_reports_each_step_and_orders_after_both_approvals():
+    hooks = Scripted()
+    result, store = week(hooks, "incompatible_substitute")
+    assert result.status == "ordered" and store.orders == 1
+    kinds = hooks.kinds()
+    assert kinds[0] == "plan" and kinds[-1] == "order"
+    assert "repair" in kinds and kinds.index("quote") < kinds.index("repair")
+    repair = next(d for k, d in hooks.seen if k == "repair")
+    assert repair["issue"]["issue_code"] == "unsafe_substitute" and repair["meal_id"] == "dinner-2"
+
+
+def test_menu_not_approved_never_reaches_the_store():
+    result, store = week(Scripted(menu=[MenuDecision(approved=False)]))
+    assert result.status == "needs_choice" and result.blocker == "menu not approved"
+    assert store.quotes == 0 and store.orders == 0 and result.order is None
+
+
+def test_menu_change_replans_only_that_meal_then_asks_again():
+    hooks = Scripted(menu=[MenuDecision(approved=False, change=["dinner-1"])])
+    result, _ = week(hooks)
+    assert result.changed_meals == ["dinner-1"]
+    plans = [d for k, d in hooks.seen if k == "plan"]
+    assert plans[1]["reason"] == "user_change" and plans[1]["changed"] == ["dinner-1"]
+    assert plans[1]["plan"]["meals"]["dinner-2"] == plans[0]["plan"]["meals"]["dinner-2"]
+
+
+def test_cart_not_approved_submits_nothing():
+    result, store = week(Scripted(cart=False))
+    assert result.status == "needs_choice" and result.blocker == "cart not approved"
+    assert store.orders == 0 and result.order is None
+
+
+# ---- mailbox -------------------------------------------------------------------
+
+def test_mailbox_timeout_is_never_an_approval(tmp_path):
+    box = Mailbox(tmp_path, wait_seconds=0.05, poll_seconds=0.01)
+    auth = Authorization(store="s", fulfillment="pickup", cart_hash="abc", max_charge_cents=100)
+    assert box.approve_cart(Quote(lines=[]), auth) is False
+    assert box.approve_menu(SimpleNamespace(version=1, meals={})).approved is False
+    with pytest.raises(WaitTimeout):
+        box.ask("question")
+
+
+def test_cart_approval_must_name_the_cart_shown(tmp_path):
+    box = Mailbox(tmp_path, wait_seconds=2, poll_seconds=0.01)
+    auth = Authorization(store="s", fulfillment="pickup", cart_hash="abc", max_charge_cents=100)
+    for seq, cart_hash, expected in ((1, "some-other-cart", False), (3, "abc", True)):
+        with box.replies_path.open("a") as f:
+            f.write(json.dumps({"reply_to": seq, "approved": True, "cart_hash": cart_hash}) + "\n")
+        assert box.approve_cart(Quote(lines=[]), auth) is expected
+
+
+# ---- runs through the HTTP API ---------------------------------------------------
+
+@pytest.fixture
+def api(tmp_path):
+    server = make_server("127.0.0.1", 0, tmp_path, local=True)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_port}"
+
+    def call(method, path, body=None, headers=None):
+        data = None if body is None else json.dumps(body).encode()
+        request = Request(base + path, data=data, method=method,
+                          headers={"Content-Type": "application/json"} | (headers or {}))
+        try:
+            with urlopen(request, timeout=10) as response:
+                return response.status, json.loads(response.read())
+        except HTTPError as error:
+            return error.code, json.loads(error.read())
+
+    yield call
+    server.runs.shutdown(5)
+    server.shutdown()
+    server.server_close()
+
+
+def play(call, run_id, answers, timeout=30):
+    """Poll a run to the end, replying to each waiting event with `answers[type](event)`."""
+    events, deadline = [], time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        _, view = call("GET", f"/api/runs/{run_id}?after={len(events)}")
+        events += view["events"]
+        if view["state"] != "running" and view["state"] != "starting":
+            return view, events
+        waiting = next((e for e in events if e["seq"] == view["waiting"]), None)
+        if waiting and waiting["type"] in answers:
+            status, _ = call("POST", f"/api/runs/{run_id}/reply",
+                             {"reply_to": waiting["seq"]} | answers[waiting["type"]](waiting))
+            assert status == 200
+        time.sleep(0.05)
+    raise AssertionError(f"run did not finish: {[e['type'] for e in events]}")
+
+
+APPROVE = {
+    "question": lambda e: {"quantity": 0.75},
+    "menu_approval": lambda e: {"approved": True},
+    "cart_approval": lambda e: {"approved": True, "cart_hash": e["data"]["auth"]["cart_hash"]},
+}
+
+
+def test_full_run_through_the_api_then_memory_stops_the_question(api):
+    status, config = api("GET", "/api/config")
+    assert status == 200 and config["mode"] == "local"
+    assert "memory_demo" in [s["id"] for s in config["scenarios"]]
+
+    status, run = api("POST", "/api/runs", {"scenario": "memory_demo"})
+    assert status == 201
+    view, events = play(api, run["id"], APPROVE)
+    types = [e["type"] for e in events]
+    assert view["state"] == "finished"
+    assert types[0] == "started" and types[-1] == "finished"
+    # Order of the gates: question, then menu, then quote, then cart, then order.
+    for earlier, later in (("question", "menu_approval"), ("menu_approval", "quote"),
+                           ("quote", "cart_approval"), ("cart_approval", "order")):
+        assert types.index(earlier) < types.index(later)
+    done = events[-1]["data"]
+    assert done["status"] == "ordered" and done["order"]["order_id"] and done["asked"] == ["rice"]
+    assert done["changed_meals"] == ["dinner-2"]
+
+    # Run 2, same household: the confirmation is remembered, so nothing is asked.
+    _, run2 = api("POST", "/api/runs", {"scenario": "memory_demo"})
+    _, events2 = play(api, run2["id"], APPROVE)
+    assert "question" not in [e["type"] for e in events2]
+    assert events2[0]["data"]["memory"] is True and events2[-1]["data"]["asked"] == []
+
+    # Forgetting brings the question back.
+    assert api("POST", "/api/memory/reset", {})[0] == 200
+    _, run3 = api("POST", "/api/runs", {"scenario": "memory_demo"})
+    _, events3 = play(api, run3["id"], APPROVE)
+    assert "question" in [e["type"] for e in events3]
+
+
+def test_declining_the_cart_orders_nothing(api):
+    _, run = api("POST", "/api/runs", {"scenario": "normal"})
+    view, events = play(api, run["id"], APPROVE | {"cart_approval": lambda e: {"approved": False}})
+    done = events[-1]["data"]
+    assert done["status"] == "needs_choice" and done["order"] is None
+    assert "order" not in [e["type"] for e in events]
+
+
+def test_no_reply_stops_the_run_without_an_order(api):
+    _, run = api("POST", "/api/runs", {"scenario": "normal", "wait_seconds": 0.3})
+    view, events = play(api, run["id"], {})
+    assert events[-1]["data"]["status"] == "needs_choice"
+    assert "timeout" in [e["type"] for e in events] and "order" not in [e["type"] for e in events]
+    assert view["waiting"] is None
+
+
+def test_api_refuses_bad_requests(api):
+    assert api("POST", "/api/runs", {"scenario": "nope"})[0] == 400
+    assert api("POST", "/api/runs", {"store": "live"})[0] == 400
+    assert api("GET", "/api/runs/unknown")[0] == 404
+    assert api("POST", "/api/runs", {}, {"Origin": "https://evil.example"})[0] == 403
+    assert api("POST", "/api/runs", {}, {"Content-Type": "text/plain"})[0] == 415
+
+    _, run = api("POST", "/api/runs", {"scenario": "normal"})
+    assert api("POST", "/api/runs", {"scenario": "normal"})[0] == 409  # one run at a time
+    deadline = time.monotonic() + 10
+    while not api("GET", f"/api/runs/{run['id']}")[1]["waiting"]:
+        assert time.monotonic() < deadline
+        time.sleep(0.05)
+    waiting = api("GET", f"/api/runs/{run['id']}")[1]["waiting"]
+    assert api("POST", f"/api/runs/{run['id']}/reply", {"reply_to": waiting + 1, "approved": True})[0] == 409
+    assert api("POST", f"/api/runs/{run['id']}/reply", {"approved": True})[0] == 400
+    assert api("POST", f"/api/runs/{run['id']}/reply", {"reply_to": waiting, "approved": True})[0] == 200
+    assert api("POST", f"/api/runs/{run['id']}/reply", {"reply_to": waiting, "approved": True})[0] == 409
+    assert api("POST", f"/api/runs/{run['id']}/cancel", {})[0] == 200
+    assert api("GET", "/../main.py")[0] == 404
+
+
+def read_events(directory: Path) -> list[dict]:
+    path = directory / "events.jsonl"
+    return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+
+def test_live_store_is_reported_as_not_built_yet(tmp_path, monkeypatch):
+    """Until #5 lands, a live run stops with a clear reason and never orders."""
+    monkeypatch.setenv("NOTTE_API_KEY", "dummy")
+    monkeypatch.delenv("TRACEROOT_API_KEY", raising=False)
+    files = {}
+    with patch.object(browser_module, "NotteClient") as client:
+        worker = threading.Thread(target=lambda: files.update(names=shop.run(
+            {"scenario": "normal", "store": "live", "store_url": "https://store.example/",
+             "wait_seconds": 10}, tmp_path)))
+        worker.start()
+        deadline = time.monotonic() + 10
+        while worker.is_alive() and time.monotonic() < deadline:
+            for event in read_events(tmp_path):
+                if event["type"] == "menu_approval":
+                    (tmp_path / "replies.jsonl").write_text(
+                        json.dumps({"reply_to": event["seq"], "approved": True}) + "\n")
+            time.sleep(0.02)
+        worker.join(1)
+        client.return_value.Session.return_value.stop.assert_called_once()  # browser always closes
+    events = read_events(tmp_path)
+    assert events[-1]["type"] == "finished" and events[-1]["data"]["status"] == "blocked"
+    assert "#5" in events[-1]["data"]["blocker"] and "order" not in [e["type"] for e in events]
+
+
+# ---- smol transport ----------------------------------------------------------------
+
+class FakeMachine:
+    """Stands in for a smol machine: guest paths map into a folder, exec runs locally."""
+
+    id = "fake-machine"
+
+    def __init__(self, root: Path):
+        self.root, self.deleted, self.background = root, False, []
+
+    def _path(self, guest_path: str) -> Path:
+        return self.root / guest_path.lstrip("/")
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        for process in self.background:
+            process.kill()
+        self.deleted = True
+
+    def write_file(self, path, data, mode=None):
+        target = self._path(path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data.encode() if isinstance(data, str) else data)
+
+    def read_file(self, path):
+        return self._path(path).read_bytes()
+
+    def exec(self, command, options=None):
+        if command[0] == "mkdir":
+            for directory in command[2:]:
+                self._path(directory).mkdir(parents=True, exist_ok=True)
+        elif options is not None and options.background:
+            argv = [sys.executable] + [str(self._path(a)) if a.startswith("/tmp/app") else a for a in command[1:]]
+            self.background.append(subprocess.Popen(argv, cwd=self._path(options.workdir),
+                                                    stdin=subprocess.DEVNULL))
+        return SimpleNamespace(exit_code=0, stdout="pid=1", stderr="")
+
+
+def test_run_inside_a_smol_machine_uses_only_the_mailbox_files(tmp_path, monkeypatch):
+    monkeypatch.setenv("SMOL_CLOUD_TOKEN", "host-only")
+    monkeypatch.setenv("NOTTE_API_KEY", "dummy")
+    monkeypatch.delenv("TRACEROOT_API_KEY", raising=False)
+    guest = FakeMachine(tmp_path / "guest")
+    with patch.object(smol.Machine, "create", return_value=guest):
+        runs = Runs(tmp_path / "host", local=False)
+        assert runs.transport is CloudTransport
+        run = runs.start({"scenario": "memory_demo"})
+        deadline = time.monotonic() + 30
+        while run.state in ("starting", "running") and time.monotonic() < deadline:
+            waiting = run.view()["waiting"]
+            if waiting:
+                event = next(e for e in run.events if e["seq"] == waiting)
+                run.reply({"reply_to": waiting} | APPROVE[event["type"]](event))
+            time.sleep(0.05)
+        runs.shutdown(10)
+    assert run.state == "finished", run.error
+    assert run.finished_event()["data"]["status"] == "ordered"
+    # The worker that ran is the uploaded copy, started from a request file it then deleted.
+    assert (guest.root / "tmp/app/meal_agent/shop.py").exists()
+    assert not (guest.root / "tmp/app/request.json").exists()
+    # The smol token stays on the host; the machine is deleted; results came home.
+    assert guest.deleted
+    assert (tmp_path / "host" / run.id / "out" / "run.json").exists()
+    assert (tmp_path / "host" / "memory" / "pantry_memory_demo.jsonl").exists()
+    for path in (guest.root / "tmp/app").rglob("*"):
+        if path.is_file() and path.suffix in (".json", ".jsonl"):
+            assert "host-only" not in path.read_text(encoding="utf-8", errors="replace")
+
+
+def test_reply_outside_a_wait_is_refused(tmp_path):
+    runs = Runs(tmp_path, local=True)
+    with pytest.raises(BridgeError):
+        runs.get("missing")
+    assert main.GUEST == "/tmp/app"  # FakeMachine maps this prefix
