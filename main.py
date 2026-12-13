@@ -32,6 +32,22 @@ def sources() -> list[Path]:
                           and "__pycache__" not in p.parts)
 
 
+def prepare(machine) -> None:
+    """Upload the worker and install its locked dependencies in the guest."""
+    from smol import ExecOptions
+
+    dirs = sorted({f"{GUEST}/{p.parent.relative_to(ROOT)}" for p in sources()})
+    machine.exec(["mkdir", "-p", *dirs], ExecOptions(timeout=30))
+    for path in sources():
+        machine.write_file(f"{GUEST}/{path.relative_to(ROOT)}", path.read_bytes())
+    setup = machine.exec(
+        ["uv", "sync", "--locked", "--no-default-groups"],
+        ExecOptions(workdir=GUEST, timeout=300),
+    )
+    if setup.exit_code:
+        raise RuntimeError(f"Worker setup failed. {setup.stderr[-800:]}")
+
+
 def run_cloud(task: str, args: dict, out: Path) -> list[str]:
     from smol import ConnectOptions, ExecOptions, Machine, MachineConfig
 
@@ -42,16 +58,7 @@ def run_cloud(task: str, args: dict, out: Path) -> list[str]:
     log.print("Starting smol cloud machine")
     with Machine.create(config, ConnectOptions(target="cloud")) as machine:
         log.print(f"Preparing worker on {machine.id}")
-        dirs = sorted({f"{GUEST}/{p.parent.relative_to(ROOT)}" for p in sources()})
-        machine.exec(["mkdir", "-p", *dirs], ExecOptions(timeout=30))
-        for path in sources():
-            machine.write_file(f"{GUEST}/{path.relative_to(ROOT)}", path.read_bytes())
-        setup = machine.exec(
-            ["uv", "sync", "--locked", "--no-default-groups"],
-            ExecOptions(workdir=GUEST, timeout=300),
-        )
-        if setup.exit_code:
-            raise RuntimeError(f"Worker setup failed. {setup.stderr[-800:]}")
+        prepare(machine)
 
         env = {key: os.environ[key] for key in GUEST_KEYS if os.getenv(key)}
         log.print(f"Running task {task}")
@@ -101,6 +108,9 @@ def main() -> int:
     smoke = tasks.add_parser("smoke", help="Open the store in Notte and screenshot it")
     smoke.add_argument("store_url", type=http_url)
     tasks.add_parser("eval", help="Offline evals: 4 scenarios before/after, plus the pantry-memory demo")
+    ui = tasks.add_parser("ui", help="Demo UI and run bridge: start runs, watch steps, approve menu and cart")
+    ui.add_argument("--host", default="127.0.0.1", help="Address to listen on. It can approve orders: keep it local")
+    ui.add_argument("--port", type=int, default=8000)
     ns = parser.parse_args()
 
     load_dotenv(ROOT / ".env")
@@ -112,6 +122,12 @@ def main() -> int:
         parser.error("Missing " + ", ".join(missing) + ". Set environment variables or use .env")
     if not os.getenv("TRACEROOT_API_KEY"):
         log.print("TraceRoot disabled (no API key)")
+
+    if ns.task == "ui":
+        from ui.server import serve
+
+        serve(ns.host, ns.port, ns.output, ns.local, log.print)
+        return 0
 
     args = {"store_url": ns.store_url} if ns.task == "smoke" else {}
     try:

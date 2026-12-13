@@ -49,6 +49,40 @@ uv run --locked main.py --local eval    # on your computer
 
 Writes `results.md` (tables, trace IDs, decision log per run) and `results.json`.
 
+## Demo UI and run bridge
+
+Start an interactive run, watch each step, and approve the menu and the cart (#24):
+
+```sh
+uv run --locked main.py --local ui    # runs on your computer, no keys needed with the fixture store
+uv run --locked main.py ui            # each run in a smol cloud machine
+```
+
+Then open http://127.0.0.1:8000. The server can approve an order, so it listens on
+127.0.0.1 only unless you pass `--host`.
+
+A run pauses at three points and waits for the user: a pantry question, the menu
+(before any shopping) and the cart (before submit). No reply within the wait time ends
+the run as `needs_choice`; it is never treated as approval. Cart approval must carry
+the hash of the cart that was shown. The code checks (hard cap, labels, cart hash)
+run exactly as before; the approvals are extra gates.
+
+| Endpoint | |
+| --- | --- |
+| `POST /api/runs` | Start a run: `{"scenario": "memory_demo", "store": "fixture"}` |
+| `GET /api/runs/<id>?after=<seq>` | State, the event being waited on, and events after `seq` |
+| `POST /api/runs/<id>/reply` | Answer the waiting event (see `ui/server.py` for each reply shape) |
+| `POST /api/runs/<id>/cancel` | Stop a run |
+| `POST /api/memory/reset` | Forget pantry confirmations, so the next run asks again |
+| `GET /api/config`, `GET /api/evals` | Scenarios and cap; latest eval `results.json` |
+
+Event types, in order of a normal run: `started`, `plan`, `question` → `answer`,
+`menu_approval` → `menu_decision`, `quote`, `repair` (then `plan` and `quote` again),
+`cart_approval` → `cart_decision`, `order`, `finished`. One run at a time.
+
+Pantry confirmations are kept per scenario under `outputs/memory/`, so a second run of
+the same scenario does not ask again (the #13 demo, driven from the UI).
+
 ## Eval results
 
 Four scenarios, run with the contingency logic off ("before") and on ("after"),
@@ -99,10 +133,16 @@ meal_agent/
   shopping.py          NotteStore: the live store, same interface (#5, #7)
   guardrails.py        hard cap, label check, cart hash, may_submit, repair-attempt limit (#6, #7)
   evals.py             4 scenarios before/after + pantry-memory demo (#8, #13)
+  events.py            run events and the three wait points; file mailbox (#24)
+  shop.py              the `shop` task: one interactive run for the demo household (#24)
   fixtures/            household, recipes, catalog, scenarios (synthetic IDs)
   browser.py           Notte session that always closes
   tracing.py           TraceRoot spans; inputs and outputs are never captured
   smoke.py             stack-check task
+ui/
+  runs.py              host side of the bridge: local and smol transports, replies, pantry memory (#24)
+  server.py            HTTP API and static pages, standard library only (#24)
+  static/              the app screens (#16 onward)
 tests/                 offline tests
 ```
 
