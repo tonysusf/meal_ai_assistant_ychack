@@ -263,33 +263,120 @@ def test_api_refuses_bad_requests(api):
 
 def read_events(directory: Path) -> list[dict]:
     path = directory / "events.jsonl"
-    return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+    events = []
+    for line in path.read_text().splitlines() if path.exists() else []:
+        try:
+            events.append(json.loads(line))
+        except ValueError:  # a line still being written
+            break
+    return events
 
 
-@pytest.mark.xfail(reason="live-store merged: NotteStore's constructor changed; interactive.py's live mode "
-                          "moves to the shop/checkout two-step flow in a follow-up (see #12)", strict=True)
-def test_live_store_is_reported_as_not_built_yet(tmp_path, monkeypatch):
-    """Until #5 lands, a live run stops with a clear reason and never orders."""
+class FakeNotteStore:
+    """Stands in for shopping.NotteStore: the fixture catalog behind the live store's interface."""
+
+    sessions = []          # one entry per browser session opened
+    review_ready = True
+
+    def __init__(self, profile, restrictions, viewer=False):
+        self.inner = evals.make_store()
+        self.name, self.fulfillment = profile.name, profile.fulfillment
+        self.submitted = 0
+
+    def __enter__(self):
+        self.session = SimpleNamespace(session_id=f"s{len(self.sessions) + 1}",
+                                       status=lambda: SimpleNamespace(viewer_url="https://viewer.example/s"))
+        FakeNotteStore.sessions.append(self)
+        return self
+
+    def __exit__(self, *exc):
+        self.closed = True
+
+    def quote(self, to_buy):
+        return self.inner.quote(to_buy)
+
+    def review(self, quote, auth):
+        from meal_agent.shopping import ReviewSummary
+
+        return ReviewSummary(ready_to_place=self.review_ready, total_cents=quote.total_cents,
+                             payment="Visa ending 4417" if self.review_ready else None,
+                             blockers=[] if self.review_ready else ["no payment method selected"])
+
+    def submit(self, quote, auth):
+        self.submitted += 1
+        return self.inner.submit(quote, auth)
+
+
+def live_run(tmp_path, monkeypatch, replies, ready=True, profile="profile-1"):
+    """Run the interactive task against the fake live store, answering waits from `replies`."""
+    from meal_agent import shopping
+
     monkeypatch.setenv("NOTTE_API_KEY", "dummy")
     monkeypatch.delenv("TRACEROOT_API_KEY", raising=False)
-    files = {}
-    with patch.object(browser_module, "NotteClient") as client:
-        worker = threading.Thread(target=lambda: files.update(names=interactive.run(
-            {"scenario": "normal", "store": "live", "store_url": "https://store.example/",
-             "wait_seconds": 10}, tmp_path)))
-        worker.start()
-        deadline = time.monotonic() + 10
-        while worker.is_alive() and time.monotonic() < deadline:
-            for event in read_events(tmp_path):
-                if event["type"] == "menu_approval":
-                    (tmp_path / "replies.jsonl").write_text(
-                        json.dumps({"reply_to": event["seq"], "approved": True}) + "\n")
-            time.sleep(0.02)
-        worker.join(1)
-        client.return_value.Session.return_value.stop.assert_called_once()  # browser always closes
-    events = read_events(tmp_path)
-    assert events[-1]["type"] == "finished" and events[-1]["data"]["status"] == "blocked"
-    assert "#5" in events[-1]["data"]["blocker"] and "order" not in [e["type"] for e in events]
+    monkeypatch.delenv("NOTTE_VIEWER", raising=False)
+    if profile:
+        monkeypatch.setenv("NOTTE_PROFILE_ID", profile)
+    else:
+        monkeypatch.delenv("NOTTE_PROFILE_ID", raising=False)
+    monkeypatch.setattr(shopping, "NotteStore", FakeNotteStore)
+    FakeNotteStore.sessions, FakeNotteStore.review_ready = [], ready
+    worker = threading.Thread(target=lambda: interactive.run(
+        {"scenario": "normal", "store": "live", "wait_seconds": 10}, tmp_path))
+    worker.start()
+    answered, sent, deadline = set(), [], time.monotonic() + 15
+    while worker.is_alive() and time.monotonic() < deadline:
+        for event in read_events(tmp_path):
+            if event["data"].get("wait") and event["seq"] not in answered and event["type"] in replies:
+                answered.add(event["seq"])
+                sent.append(json.dumps({"reply_to": event["seq"]} | replies[event["type"]](event)))
+                (tmp_path / "replies.jsonl").write_text("\n".join(sent) + "\n")
+        time.sleep(0.02)
+    worker.join(2)
+    assert not worker.is_alive()
+    return read_events(tmp_path)
+
+
+def test_live_run_reviews_the_final_page_then_checks_out_in_a_second_session(tmp_path, monkeypatch):
+    events = live_run(tmp_path, monkeypatch, APPROVE)
+    types = [e["type"] for e in events]
+    # Cart and review in the first browser; approval with no browser open; checkout in a second.
+    for earlier, later in (("menu_approval", "browser"), ("browser", "quote"), ("quote", "review"),
+                           ("review", "cart_approval"), ("cart_decision", "order")):
+        assert types.index(earlier) < types.index(later), (earlier, later)
+    assert [e["data"]["step"] for e in events if e["type"] == "browser"] == ["shop", "checkout"]
+    shop_session, checkout_session = FakeNotteStore.sessions
+    assert shop_session.closed and shop_session.submitted == 0   # the first session never orders
+    assert checkout_session.closed and checkout_session.submitted == 1
+    done = events[-1]["data"]
+    assert done["status"] == "ordered" and done["order"]["order_id"]
+    assert done["authorization"]["store"] == "instacart-safeway"
+
+
+def test_live_run_stops_when_the_final_page_is_not_ready(tmp_path, monkeypatch):
+    """No payment method on the account (the state of the real demo account today)."""
+    events = live_run(tmp_path, monkeypatch, APPROVE, ready=False)
+    types = [e["type"] for e in events]
+    assert "review" in types and "cart_approval" not in types and "order" not in types
+    assert events[-1]["data"]["status"] == "blocked"
+    assert "no payment method selected" in events[-1]["data"]["blocker"]
+    assert len(FakeNotteStore.sessions) == 1
+
+
+def test_live_run_without_a_signed_in_profile_never_asks_for_approval(tmp_path, monkeypatch):
+    events = live_run(tmp_path, monkeypatch, APPROVE, profile=None)
+    assert "cart_approval" not in [e["type"] for e in events]
+    assert events[-1]["data"]["status"] == "blocked" and len(FakeNotteStore.sessions) == 1
+
+
+def test_live_run_opens_no_browser_if_the_menu_is_declined(tmp_path, monkeypatch):
+    events = live_run(tmp_path, monkeypatch, {"menu_approval": lambda e: {"approved": False}})
+    assert events[-1]["data"]["status"] == "needs_choice" and FakeNotteStore.sessions == []
+
+
+def test_live_run_declined_cart_opens_no_checkout_session(tmp_path, monkeypatch):
+    events = live_run(tmp_path, monkeypatch, APPROVE | {"cart_approval": lambda e: {"approved": False}})
+    assert events[-1]["data"]["status"] == "needs_choice" and "order" not in [e["type"] for e in events]
+    assert len(FakeNotteStore.sessions) == 1
 
 
 # ---- smol transport ----------------------------------------------------------------

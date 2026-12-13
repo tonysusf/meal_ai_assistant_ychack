@@ -26,13 +26,17 @@ function starter(view, shell) {
     config = loaded;
     notice.hidden = false;
     const situation = config.scenarios.find((s) => s.id === demo.scenario)?.title || demo.scenario;
-    notice.textContent = `Demo: ${situation}${demo.contingency ? '' : ', repair logic off'} · hard cap ${money(config.cap_cents)}`;
+    const where = demo.store === 'fixture' ? 'demo store' : `LIVE at ${demo.store.replace(/-/g, ' ')}`;
+    notice.textContent = `${situation}${demo.contingency ? '' : ', repair logic off'} · ${where} · hard cap ${money(config.cap_cents)}`;
   }).catch((error) => {
     notice.hidden = false;
     notice.innerHTML = `Can't reach the agent: ${esc(error.message)}`;
     shell.setStatus('Offline');
   });
-  view.querySelector('#plan-week').addEventListener('click', () => start({ scenario: demo.scenario, contingency: demo.contingency }));
+  view.querySelector('#plan-week').addEventListener('click', () => start({
+    scenario: demo.scenario, contingency: demo.contingency,
+    ...(demo.store === 'fixture' ? { store: 'fixture' } : { store: 'live', live_store: demo.store }),
+  }));
 }
 
 export function render(view, shell) {

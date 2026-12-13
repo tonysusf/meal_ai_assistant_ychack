@@ -82,6 +82,16 @@ Event types, in order of a normal run: `started`, `plan`, `question` → `answer
 `menu_approval` → `menu_decision`, `quote`, `repair` (then `plan` and `quote` again),
 `cart_approval` → `cart_decision`, `order`, `finished`. One run at a time.
 
+**Live store from the app.** In Settings, set Store to "Live: instacart safeway" (needs
+`NOTTE_API_KEY`). A live run follows the two-step flow in `meal_agent/live.py` inside one
+run: it builds the real cart and walks checkout to the final page without placing
+anything, closes the browser, shows the cart and what the store's final page says, and
+waits. Only after Approve does it open a fresh browser session and check out. No browser
+is open while a person decides, and none is opened at all if the menu is declined. It
+stops before asking for approval if the final page isn't ready (for example no payment
+method) or no store account is signed in (`NOTTE_PROFILE_ID`, from `main.py login`).
+Extra events: `browser` (with the Notte viewer link) and `review`.
+
 Pantry confirmations are kept per scenario under `outputs/memory/`, so a second run of
 the same scenario does not ask again (the #13 demo, driven from the UI).
 

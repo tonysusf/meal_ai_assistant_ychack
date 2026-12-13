@@ -107,6 +107,15 @@ function demoCard(config) {
         <select id="scenario" class="select">${config.scenarios.map((s) =>
           `<option value="${esc(s.id)}" ${s.id === demo.scenario ? 'selected' : ''}>${esc(s.title)}</option>`).join('')}</select>
       </label>
+      <label class="stack tight" for="store"><b>Store</b>
+        <select id="store" class="select">
+          <option value="fixture" ${demo.store === 'fixture' ? 'selected' : ''}>Demo store (offline, no real order)</option>
+          ${config.live.stores.map((s) => `<option value="${esc(s)}" ${s === demo.store ? 'selected' : ''} ${config.live.ready ? '' : 'disabled'}>Live: ${esc(s.replace(/-/g, ' '))}${config.live.ready ? '' : ' (needs a Notte key)'}</option>`).join('')}
+        </select>
+        <span class="small">${config.live.signed_in
+          ? 'A store account is signed in. A live run can place a real order after you approve.'
+          : 'No store account is signed in. A live run builds the real cart and stops before checkout.'}</span>
+      </label>
       <div class="setting">
         <span><b>Repair logic</b><span class="small">Off is the "before" agent: it takes the store's cart as it comes</span></span>
         <button class="chip" id="contingency" aria-pressed="${demo.contingency}">${demo.contingency ? 'On' : 'Off'}</button>
@@ -125,6 +134,7 @@ export function render(view) {
     const titles = Object.fromEntries(config.scenarios.map((s) => [s.id, s.title]));
     view.replaceChildren(limits(config), runsCard(runs, config, titles), evalsCard(results), demoCard(config));
     view.querySelector('#scenario').addEventListener('change', (event) => setDemo({ scenario: event.target.value }));
+    view.querySelector('#store').addEventListener('change', (event) => setDemo({ store: event.target.value }));
     view.querySelector('#contingency').addEventListener('click', (event) => {
       setDemo({ contingency: !demo.contingency });
       event.target.setAttribute('aria-pressed', demo.contingency);
