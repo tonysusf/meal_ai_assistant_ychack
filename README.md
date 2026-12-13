@@ -235,3 +235,30 @@ places real orders. Each request reconstructs the demo in temporary storage
 from a browser session cookie containing demo choices, ratings and feedback.
 Use sample data only. The cookie is limited to 40 actions or 3.7 KB encoded.
 **Settings → Forget** clears hosted history. Use the local server for live shopping.
+
+### Google sign-in and guest access
+
+The public Google Web client ID is in `ui/auth.py`. Override it with
+`GOOGLE_CLIENT_ID` to use another client. In [Google Auth Platform](https://console.cloud.google.com/auth/clients),
+register `http://localhost`, `http://localhost:8000` and
+`https://sousshop.vercel.app` as authorized JavaScript origins for the Web client.
+The popup returns an ID token to the page. No Google client secret is needed.
+
+1. Generate a random secret with `python -c "import secrets; print(secrets.token_urlsafe(48))"`.
+2. Set `SESSION_SECRET` in your ignored `.env`. Use a separate secret in Vercel
+   environment variables and deploy manually. Keep the same secret across instances.
+   Missing or short secrets (under 32 bytes) leave the app in guest mode.
+3. Run `uv run --locked main.py --local ui` and open http://localhost:8000.
+   Choose **Continue with Google** or **Try as guest**. Use **Settings → Account**
+   to sign out or return to sign-in.
+
+The backend verifies the Google ID token and browser challenge, then sets an
+encrypted HttpOnly session cookie for eight hours. Signing out clears this
+browser's session. Guest data stays separate. Local accounts have their own
+directories under `outputs/accounts/` and must connect their own grocery store.
+The local guest still uses the computer's original data and store configuration.
+Keep the local server on loopback.
+
+On Vercel, each signed-in account's demo history is encrypted in a separate
+browser session cookie. Clearing cookies or changing the secret removes access
+to that history. There is no cross-device sync or live ordering on Vercel.

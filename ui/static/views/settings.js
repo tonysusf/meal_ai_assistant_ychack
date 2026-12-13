@@ -1,5 +1,6 @@
 // Settings: spending limits, runs and traces, before/after evals, demo controls. Issue #20.
 import { api, esc, html, money } from '../api.js';
+import { accountCard } from '../auth.js';
 import { demo, setDemo } from '../demo.js';
 
 export const title = 'Money and trust';
@@ -200,7 +201,7 @@ export function render(view) {
   Promise.all([api.config(), api.runs(), api.evals(), api.receipts()]).then(([config, { runs }, { results }, money_]) => {
     if (left) return;
     const titles = Object.fromEntries(config.scenarios.map((s) => [s.id, s.title]));
-    view.replaceChildren(limits(config), ...spending(money_, config), runsCard(runs, config, titles), evalsCard(results), demoCard(config));
+    view.replaceChildren(accountCard(), limits(config), ...spending(money_, config), runsCard(runs, config, titles), evalsCard(results), demoCard(config));
     view.querySelector('#scenario').addEventListener('change', (event) => setDemo({ scenario: event.target.value }));
     view.querySelector('#store').addEventListener('change', (event) => setDemo({ store: event.target.value }));
     view.querySelector('#contingency').addEventListener('click', (event) => {

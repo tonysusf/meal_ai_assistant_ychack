@@ -1,9 +1,15 @@
 // Thin client for the run bridge (ui/server.py). Every call returns parsed JSON
 // or throws an Error carrying the server's message.
+let account;
+export function setAccount(id) { account = id; }
+
 async function call(method, path, body) {
   const response = await fetch(path, {
     method,
-    headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
+    headers: {
+      ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+      ...(account ? { 'X-Sous-Account': account } : {}),
+    },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   let data = {};
@@ -13,6 +19,9 @@ async function call(method, path, body) {
 }
 
 export const api = {
+  me: () => call('GET', '/api/auth/me'),
+  google: (credential) => call('POST', '/api/auth/google', { credential }),
+  logout: () => call('POST', '/api/auth/logout', {}),
   store: () => call('GET', '/api/store'),
   connectStore: (store) => call('POST', '/api/store/connect', { store }),
   cancelStore: () => call('POST', '/api/store/cancel', {}),
