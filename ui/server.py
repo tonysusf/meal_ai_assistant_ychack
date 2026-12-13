@@ -11,7 +11,7 @@
     GET  /api/runs/<id>/meals        what the run planned, with cook-along steps
     POST /api/runs/<id>/meals/<meal>/cooked   cooked and rated  {ratings, leftovers, again, note, minutes}
     POST /api/memory/reset           forget pantry confirmations, cooked meals and ratings
-    GET  /api/ideas?q=<phrase>       the recipe a phrase matches, as a meal card
+    GET  /api/ideas?q=<phrase>       what a chat message wants (OpenAI when OPENAI_API_KEY is set, else word match)
     GET  /api/ideas/pantry           recipes ranked by how little they need bought
     POST /api/ideas/want             ask for a recipe in the next plan  {scenario, recipe_id}
     GET  /api/household              the household the app plans for (saved, else the demo fixture) and the cap
@@ -71,9 +71,22 @@ def ideas_api(runs: Runs, method: str, parts: list[str], query: dict, read_json)
     wants = runs.wants.get(scenario_id)
     if method == "GET" and parts == []:
         text = query.get("q", [""])[0][:200]
-        found = ideas.find(text, recipes)
+        # OpenAI reads the message when a key is set on the server; without one, or if the
+        # call fails, the word matcher answers. Either way the card (who it is safe for,
+        # what to buy) is worked out here, never by the model.
+        from ui import llm
+
+        read = llm.understand(text, recipes)
+        if read:
+            found = next((r for r in recipes if r.id == read["recipe_id"]), None)
+            if found is None and read["intent"] == "add_meal":
+                found = ideas.find(text, recipes)
+        else:
+            found = ideas.find(text, recipes)
         return {"asked": text, "match": ideas.card(found, household, scope, pantry, store) if found else None,
-                "known": [r.name for r in recipes], "wants": wants}
+                "known": [r.name for r in recipes], "wants": wants,
+                "intent": read["intent"] if read else None, "reply": read["reply"] if read else None,
+                "llm": llm.model() if read else None}
     if method == "GET" and parts == ["pantry"]:
         return {"ideas": ideas.from_pantry(recipes, household, scope, pantry, store), "wants": wants,
                 "pantry": [ideas.amount(i.quantity, i.unit, i.ingredient) for i in pantry.values() if i.quantity > 0]}
@@ -147,6 +160,7 @@ def dispatch(runs: Runs, output: Path, method: str, parts: list[str], query: dic
             "household": household.model_dump(),  # who the demo plans for (onboarding, #32)
             "mode": "vercel" if runs.hosted else ("local" if runs.local else "smol cloud"),
             "scenarios": interactive.scenarios(), "cap_cents": scope.cap_cents,
+            "llm": __import__("ui.llm", fromlist=["x"]).enabled(),  # is a model reading the chat box (never the key)
             # Live shopping: which stores, whether Notte is set up, and whether a
             # signed-in store profile exists (needed to check out).
             "live": {"stores": [], "ready": False, "signed_in": False} if runs.hosted else {
