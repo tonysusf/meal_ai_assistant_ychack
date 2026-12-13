@@ -13,7 +13,7 @@ async function call(method, path, body) {
 }
 
 export const api = {
-  household: () => call('GET', '/api/household'),
+  household: (scenario) => call('GET', `/api/household?scenario=${encodeURIComponent(scenario)}`),
   config: () => call('GET', '/api/config'),
   evals: () => call('GET', '/api/evals'),
   runs: () => call('GET', '/api/runs'),
@@ -22,6 +22,8 @@ export const api = {
   reply: (id, reply) => call('POST', `/api/runs/${encodeURIComponent(id)}/reply`, reply),
   cancel: (id) => call('POST', `/api/runs/${encodeURIComponent(id)}/cancel`, {}),
   feedback: (id, feedback) => call('POST', `/api/runs/${encodeURIComponent(id)}/feedback`, feedback),
+  meals: (id) => call('GET', `/api/runs/${encodeURIComponent(id)}/meals`),
+  cooked: (id, meal, body) => call('POST', `/api/runs/${encodeURIComponent(id)}/meals/${encodeURIComponent(meal)}/cooked`, body),
   resetMemory: () => call('POST', '/api/memory/reset', {}),
 };
 

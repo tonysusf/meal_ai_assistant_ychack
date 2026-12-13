@@ -234,3 +234,21 @@ code { font-size: 13px; background: var(--ground); padding: 2px 6px; border-radi
 .send svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .starter .tag { white-space: nowrap; flex-shrink: 0; }
+
+/* Eat tab: meals, cook along, how was it (#22) */
+.eat-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.eat-row { flex-direction: row; align-items: center; justify-content: space-between; gap: 12px; }
+.eat-row .dish { font: 800 19px/1.15 var(--display); letter-spacing: -0.01em; }
+.eat { display: flex; flex-direction: column; gap: 10px; }
+.cook { flex: 1; display: flex; flex-direction: column; gap: 20px; }
+.progress { display: flex; gap: 4px; }
+.progress span { flex: 1; height: 6px; border-radius: 3px; background: var(--line); }
+.progress span.done { background: var(--ink); }
+.cook-step { gap: 12px; margin-top: 8px; }
+.instruction { font-size: 20px; line-height: 1.35; }
+.timer { align-items: center; gap: 6px; padding: 20px 16px; }
+.timer .time { font: 800 64px/1 var(--display); letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
+.timer .button { align-self: stretch; margin-top: 8px; }
+.cook-nav { padding: 8px 16px; background: var(--ground); }
+.chip.quiet { border-style: dashed; font-weight: 500; }
+.remember { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 2px; }
