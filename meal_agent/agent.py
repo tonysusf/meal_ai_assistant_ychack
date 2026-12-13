@@ -31,6 +31,7 @@ class RunResult(BaseModel):
     initial_meals: dict[str, str]
     plan: Plan
     quote: Quote | None = None
+    authorization: Authorization | None = None
     order: Order | None = None
     asked: list[str] = []
     events_added: int = 0
@@ -43,14 +44,16 @@ class RunResult(BaseModel):
 
 def run_week(household: Household, scope: WeekScope, recipes: list[Recipe], store: Store,
              ledger: Ledger, answer: Answer, contingency: bool = True,
-             label: str = "run") -> RunResult:
+             label: str = "run", submit: bool = True) -> RunResult:
+    """submit=False stops with status "awaiting_approval" and the authorization to show
+    the user; call `checkout()` once they approve."""
     def body() -> RunResult:
-        return _run(household, scope, recipes, store, ledger, answer, contingency, label)
+        return _run(household, scope, recipes, store, ledger, answer, contingency, label, submit)
 
     return traced(f"meal_agent {label}", "agent", body)()
 
 
-def _run(household, scope, recipes, store, ledger, answer, contingency, label) -> RunResult:
+def _run(household, scope, recipes, store, ledger, answer, contingency, label, submit) -> RunResult:
     log: list[str] = []
     events_before = len(ledger.events)
     overrides: dict[str, PantryItem] = {}  # this run only, e.g. "unsure" answers
@@ -62,9 +65,10 @@ def _run(household, scope, recipes, store, ledger, answer, contingency, label) -
     attempts: Counter = Counter()
     asked: list[str] = []
 
-    def result(status, quote=None, order=None, blocker=None) -> RunResult:
+    def result(status, quote=None, order=None, blocker=None, auth=None) -> RunResult:
         return RunResult(label=label, trace_id=trace_id(), status=status, blocker=blocker,
-                         initial_meals=initial, plan=plan, quote=quote, order=order, asked=asked,
+                         initial_meals=initial, plan=plan, quote=quote, authorization=auth,
+                         order=order, asked=asked,
                          events_added=len(ledger.events) - events_before, log=log)
 
     for _ in range(MAX_STEPS):
@@ -123,8 +127,22 @@ def _run(household, scope, recipes, store, ledger, answer, contingency, label) -
         log.append(f"blocked: ${quote.total_cents / 100:.2f} exceeds authorized "
                    f"${auth.max_charge_cents / 100:.2f}")
         return result("blocked", quote, blocker="over the hard cap")
+    if not submit:
+        log.append(f"awaiting approval: {store.name} {auth.fulfillment}, "
+                   f"max ${auth.max_charge_cents / 100:.2f}, cart {auth.cart_hash}")
+        return result("awaiting_approval", quote, auth=auth)
     order = traced("submit_order", "tool", store.submit)(quote, auth)
     if order.status != "confirmed" or not order.order_id:
         return result("blocked", quote, order, blocker="order not confirmed")
     log.append(f"order {order.order_id} confirmed, ${order.total_cents / 100:.2f}")
-    return result("ordered", quote, order)
+    return result("ordered", quote, order, auth=auth)
+
+
+def checkout(store: Store, quote: Quote, auth: Authorization) -> Order:
+    """Second half of an approved run: re-verify, then submit. Never retries blindly."""
+    def body() -> Order:
+        if not may_submit(quote, auth):
+            return Order(total_cents=quote.total_cents, status="failed")
+        return traced("submit_order", "tool", store.submit)(quote, auth)
+
+    return traced(f"meal_agent checkout {store.name}", "agent", body)()

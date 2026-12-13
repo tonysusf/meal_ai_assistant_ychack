@@ -8,16 +8,18 @@ import os
 import sys
 from pathlib import Path
 
-from meal_agent import evals, smoke
+from meal_agent import evals, live, smoke
 from meal_agent.tracing import session, traced
 
 # Add new tasks here, e.g. "shop" for the full plan -> cart -> checkout run.
 TASKS = {
     "smoke": lambda args, out: smoke.capture(args["store_url"], out),
     "eval": lambda args, out: evals.run(out),
+    "shop": live.shop,
+    "checkout": live.checkout,
 }
 # Tasks that create their own root spans (one trace per agent run) instead of one per task.
-OWN_TRACES = {"eval"}
+OWN_TRACES = {"eval", "shop", "checkout"}
 
 
 def run(task: str, args: dict, out: Path) -> list[str]:

@@ -1,29 +1,278 @@
 """Live store driven by a Notte browser. Issues #5 and #7.
 
-Implements the same interface as `store.FixtureStore` (see `store.Store`), so
-`agent.run_week` and the evals work unchanged against the real store.
-"""
-from meal_agent.models import Authorization, IngredientLine, Issue, Order, Quote
+Implements `store.Store`, so `agent.run_week` runs the same loop against a real
+site. Notte's `act()` does one browser step per call; `scrape(response_format=...)`
+reads the page into our models. Every step is a TraceRoot span.
 
+Safety:
+- Login and payment live in a Notte profile / vault set up by the user; they
+  never pass through this code or a model prompt.
+- `submit()` stops at the review page, re-reads the total, and clicks
+  "place order" only if the total is within the authorization.
+- After a submit timeout it looks for the order in order history before any retry.
+"""
+import os
+import re
+
+from pydantic import BaseModel
+
+from meal_agent.browser import browser
+from meal_agent.models import (
+    Authorization, CartLine, IngredientLine, Issue, IssueCode, LabelStatus, Order, Quote,
+)
+from meal_agent.tracing import traced
+
+MAX_ACT_STEPS = 8
+WEIGHT_CUSHION = 0.10  # reserve for items sold by weight
+
+# How to turn a package size into the unit our recipes use.
+CONVERSIONS = {
+    "cup": "1 lb of dry rice or lentils is about 2.25 cups; 10 oz frozen peas is about 2 cups",
+    "tbsp": "1 fl oz is 2 tbsp",
+    "head": "one crown or bunch of broccoli is 1 head",
+    "each": "count the items, e.g. a dozen eggs is 12",
+    "lb": "16 oz is 1 lb",
+    "oz": "1 lb is 16 oz",
+}
+
+
+class StoreProfile(BaseModel):
+    name: str
+    search_url: str  # with {query}
+    cart_url: str
+    orders_url: str
+    fulfillment: str = "pickup"
+    queries: dict[str, str] = {}  # ingredient -> search phrase
+
+
+TARGET = StoreProfile(
+    name="target",
+    search_url="https://www.target.com/s?searchTerm={query}",
+    cart_url="https://www.target.com/cart",
+    orders_url="https://www.target.com/orders",
+    queries={
+        "rice": "jasmine rice 2 lb", "chicken": "boneless skinless chicken thighs",
+        "broccoli": "broccoli crown", "eggs": "large eggs 12ct", "peas": "frozen sweet peas",
+        "carrots": "carrots 1 lb bag", "lentils": "dry lentils", "onion": "yellow onion",
+        "spinach": "baby spinach", "soy_sauce": "soy sauce", "noodles": "rice noodles",
+    },
+)
+PROFILES = {"target": TARGET}
+
+
+# ---- What we read off the page ---------------------------------------------
+
+class Candidate(BaseModel):
+    name: str
+    url: str | None = None
+    price_cents: int | None = None
+    package_size: str | None = None
+    package_qty: float | None = None  # in the ingredient's unit
+    in_stock: bool | None = None
+    sold_by_weight: bool = False
+
+
+class Candidates(BaseModel):
+    items: list[Candidate]
+
+
+class Label(BaseModel):
+    has_ingredient_or_allergen_info: bool
+    single_whole_food: bool
+    allergens: list[str]  # lower case, e.g. ["soy", "wheat"]
+    unclear_for: list[str] = []  # restrictions the label can't confirm either way
+
+
+class CartView(BaseModel):
+    item_count: int
+    lines: list[str]
+    subtotal_cents: int | None = None
+    fees_cents: int | None = None
+    tax_cents: int | None = None
+    total_cents: int | None = None
+
+
+class Review(BaseModel):
+    on_review_page: bool
+    total_cents: int | None = None
+    fulfillment: str | None = None
+
+
+class Confirmation(BaseModel):
+    order_placed: bool
+    order_id: str | None = None
+    total_cents: int | None = None
+
+
+# ---- Helpers ----------------------------------------------------------------
+
+def act_until(session, instruction: str, steps: int = MAX_ACT_STEPS) -> str:
+    """Repeat one-step act() until Notte says the instruction is done (or stuck)."""
+    status = "executed"
+    for _ in range(steps):
+        status = session.act(instruction, raise_on_failure=False).status
+        if status != "executed":
+            break
+    return status
+
+
+def choose(candidates: list[Candidate], need: float) -> tuple[Candidate, int] | None:
+    """Cheapest in-stock option that covers the need with whole packages."""
+    options = []
+    for c in candidates:
+        if c.in_stock is False or not c.url or not c.price_cents or not c.package_qty:
+            continue
+        packs = max(1, -(-need // c.package_qty))  # ceil
+        options.append((int(packs) * c.price_cents, int(packs), c))
+    if not options:
+        return None
+    cost, packs, best = min(options, key=lambda o: (o[0], o[2].name))
+    return best, packs
+
+
+def absolute(url: str, search_url: str) -> str:
+    if url.startswith("http"):
+        return url
+    root = re.match(r"https?://[^/]+", search_url).group(0)
+    return root + ("" if url.startswith("/") else "/") + url
+
+
+# ---- The store --------------------------------------------------------------
 
 class NotteStore:
-    def __init__(self, session, store_url: str, name: str):
-        self.session = session  # from meal_agent.browser.browser()
-        self.store_url = store_url
-        self.name = name
+    """A real store in a Notte browser. Use as a context manager so the browser closes.
+
+    restrictions: the household's strict restrictions, so label reading can say
+    whether each one is confirmed absent, present, or unclear.
+    """
+
+    def __init__(self, profile: StoreProfile, restrictions: set[str], viewer: bool = False):
+        self.profile = profile
+        self.name = profile.name
+        self.restrictions = sorted(restrictions)
+        self.viewer = viewer
+        self._browser = None
+        self.session = None
+
+    def __enter__(self):
+        options = {}
+        if os.getenv("NOTTE_PROFILE_ID"):  # logged-in store account, set up by the user
+            options["profile"] = {"id": os.environ["NOTTE_PROFILE_ID"], "persist": True}
+        if os.getenv("NOTTE_VAULT_ID"):
+            options["vault_id"] = os.environ["NOTTE_VAULT_ID"]
+        self._browser = browser(max_minutes=20, viewer=self.viewer, record_session=True, **options)
+        self.session = self._browser.__enter__()
+        return self
+
+    def __exit__(self, *exc):
+        return self._browser.__exit__(*exc)
+
+    # -- quote --
 
     def quote(self, to_buy: list[IngredientLine]) -> tuple[Quote, list[Issue]]:
-        """Search the store, add full packages to the cart, read the itemized quote.
+        traced("clear_cart", "tool", self.clear_cart)()
+        lines, issues = [], []
+        for need in to_buy:
+            found = traced(f"shop {need.ingredient}", "tool", self.shop_one)(need)
+            if isinstance(found, Issue):
+                issues.append(found)
+            else:
+                lines.append(found)
+        cart = traced("read_cart", "tool", self.read_cart)()
+        if cart.total_cents is None:
+            raise RuntimeError("could not read the cart total; stopping rather than guessing")
+        items = sum(l.price_cents * l.quantity for l in lines)
+        reserve = sum(round(l.price_cents * l.quantity * WEIGHT_CUSHION) for l in lines if l.by_weight)
+        fees = cart.fees_cents or 0
+        # The store's own total is the truth. Whatever it adds beyond our line prices
+        # (tax, bag fees, a price change) lands in tax_cents, so quote.total_cents
+        # always equals the store total plus the by-weight reserve.
+        tax = cart.total_cents - items - fees
+        return Quote(lines=lines, fees_cents=fees, tax_cents=tax,
+                     weight_reserve_cents=reserve), issues
 
-        Out of stock -> Issue(OUT_OF_STOCK). Store substitute -> CartLine(substitute=True)
-        with its label status and `contains`; the agent decides whether it is safe.
-        Fill CartLine.supplies with the ingredient quantity the packages provide.
-        """
-        raise NotImplementedError("#5")
+    def shop_one(self, need: IngredientLine) -> CartLine | Issue:
+        s = self.session
+        query = self.profile.queries.get(need.ingredient, need.ingredient.replace("_", " "))
+        s.execute(type="goto", url=self.profile.search_url.format(query=query.replace(" ", "+")))
+        found = s.scrape(response_format=Candidates, instructions=(
+            f"List up to 6 products that are {need.ingredient.replace('_', ' ')} as a raw cooking "
+            f"ingredient (not ready meals, snacks or pouches). For each: name, product page URL, "
+            f"price in cents, package size as shown, package quantity converted to {need.unit} "
+            f"({CONVERSIONS.get(need.unit, '')}), whether it is in stock for {self.profile.fulfillment}, "
+            f"and whether it is priced by weight."))
+        pick = choose(found.items, need.quantity)
+        if pick is None:
+            return Issue(issue_code=IssueCode.OUT_OF_STOCK, affected_meal_ids=need.meal_ids,
+                         ingredient=need.ingredient, proposed_fix="no in-stock product found; replan")
+        product, packs = pick
+        s.execute(type="goto", url=absolute(product.url, self.profile.search_url))
+        label = s.scrape(response_format=Label, instructions=(
+            "Read this product's ingredients and allergen statements. Is there ingredient or "
+            "allergen info? Is it a single whole food (fresh produce, raw meat, eggs, plain rice "
+            "or lentils)? List the allergens it contains or may contain, lower case. "
+            f"For each of {self.restrictions}, if the page does not let you confirm it is "
+            "absent or present, list it under unclear_for."))
+        verified = label.has_ingredient_or_allergen_info or label.single_whole_food
+        status = LabelStatus.VERIFIED if verified and not label.unclear_for else LabelStatus.MISSING
+        act_until(s, f"set the quantity to {packs} and add this item to the cart for "
+                     f"{self.profile.fulfillment}; stop once it is in the cart")
+        return CartLine(
+            ingredient=need.ingredient, product=product.name,
+            package_size=product.package_size or "", quantity=packs,
+            price_cents=product.price_cents, in_stock=True, label_status=status,
+            by_weight=product.sold_by_weight, contains=label.allergens,
+            supplies=packs * product.package_qty,
+        )
+
+    def read_cart(self) -> CartView:
+        self.session.execute(type="goto", url=self.profile.cart_url)
+        return self.session.scrape(response_format=CartView, instructions=(
+            "Read the cart: number of items, each line item with quantity and price, subtotal, "
+            "fees, estimated tax and total, all money in cents. Leave a value empty if not shown."))
+
+    def clear_cart(self) -> None:
+        for _ in range(3):
+            if self.read_cart().item_count == 0:
+                return
+            act_until(self.session, "remove every item from the cart; stop when the cart is empty", 15)
+        if self.read_cart().item_count:
+            raise RuntimeError("could not empty the cart")
+
+    # -- submit --
 
     def submit(self, quote: Quote, auth: Authorization) -> Order:
-        """Recheck the cart and total, then check out. Confirmed only with an order ID.
+        s = self.session
+        cart = traced("recheck_cart", "tool", self.read_cart)()
+        if cart.total_cents is None or cart.total_cents > auth.max_charge_cents:
+            return Order(total_cents=cart.total_cents or 0, status="failed")
+        traced("go_to_review", "tool", act_until)(
+            s, f"go to checkout and continue with {auth.fulfillment} and the saved payment method "
+               "until the final review page. Do NOT place the order.")
+        review = traced("read_review", "tool", s.scrape)(response_format=Review, instructions=(
+            "Is this the final order review page with a place-order button? Read the order total "
+            "in cents and the fulfillment method."))
+        if not review.on_review_page or review.total_cents is None:
+            return Order(total_cents=review.total_cents or 0, status="failed")
+        if review.total_cents > auth.max_charge_cents:
+            return Order(total_cents=review.total_cents, status="failed")  # price moved: stop
+        try:
+            traced("place_order", "tool", s.act)("click the place order button", raise_on_failure=True)
+        except Exception:
+            return traced("find_existing_order", "tool", self.find_order)(review.total_cents)
+        done = traced("read_confirmation", "tool", s.scrape)(response_format=Confirmation, instructions=(
+            "Was the order placed? Read the order number and the total in cents."))
+        if not done.order_placed or not done.order_id:
+            return traced("find_existing_order", "tool", self.find_order)(review.total_cents)
+        return Order(order_id=done.order_id, total_cents=done.total_cents or review.total_cents,
+                     status="confirmed")
 
-        On timeout, look for an existing order before retrying.
-        """
-        raise NotImplementedError("#7")
+    def find_order(self, total_cents: int) -> Order:
+        """After an unclear submit, look for the order before anyone retries."""
+        self.session.execute(type="goto", url=self.profile.orders_url)
+        latest = self.session.scrape(response_format=Confirmation, instructions=(
+            "Look at the most recent order placed in the last few minutes. If there is one, set "
+            "order_placed, its order number and total in cents."))
+        if latest.order_placed and latest.order_id and latest.total_cents == total_cents:
+            return Order(order_id=latest.order_id, total_cents=total_cents, status="confirmed")
+        return Order(total_cents=total_cents, status="pending")
