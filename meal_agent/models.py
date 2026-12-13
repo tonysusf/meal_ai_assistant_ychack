@@ -14,6 +14,7 @@ from pydantic import BaseModel
 
 class Person(BaseModel):
     id: str
+    name: str | None = None  # demo display only; meal slots still use id
     portions: float = 1.0
     strict_restrictions: list[str] = []  # hard filter, e.g. "peanut"; never a preference
     likes: list[str] = []  # recipe tags

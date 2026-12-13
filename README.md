@@ -96,6 +96,7 @@ run exactly as before; the approvals are extra gates.
 | `GET /api/runs/<id>/meals` | What an ordered run planned, with scaled quantities and cook-along steps (`ui/cooking.json`) |
 | `POST /api/runs/<id>/meals/<meal>/cooked` | Cooked and rated: `{ratings: {person: loved\|liked\|okay\|skip\|didnt_try}, leftovers, again, note, minutes}`. One record per meal in `memory/meals_<scenario>.jsonl`, for #10 |
 | `POST /api/memory/reset` | Forget pantry confirmations, cooked meals and ratings, so the next run starts fresh |
+| `GET /api/household?scenario=memory_demo` | Read-only Family profiles, up to five recent ratings per person (excluding “didn’t try”) and the order cap. Open `#/family` and tap a card for `#/family/<id>`. Dinner time and store-brand preferences are display only. |
 | `GET /api/config`, `GET /api/evals` | Scenarios, cap, the demo household, live-store status; latest eval `results.json` |
 
 Event types, in order of a normal run: `started`, `plan`, `question` → `answer`,

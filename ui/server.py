@@ -1,5 +1,6 @@
 """HTTP API for the demo UI, plus the static pages. Issue #24.
 
+    GET  /api/household              read-only demo profiles and order cap
     GET  /api/config                 scenarios, mode, cap
     POST /api/runs                   start a run            {scenario, store, contingency, memory}
     GET  /api/runs                   runs started from this server
@@ -101,6 +102,23 @@ def make_handler(runs: Runs, output: Path):
         # -- API ---------------------------------------------------------------
 
         def api(self, method: str, parts: list[str], query: dict) -> None:
+            if method == "GET" and parts == ["household"]:
+                from meal_agent import evals, interactive
+
+                scenario = query.get("scenario", ["memory_demo"])[0]
+                if scenario not in {s["id"] for s in interactive.scenarios()}:
+                    raise BridgeError("unknown scenario")
+                household = evals.load("household.json")  # includes display-only fields
+                _, _, scope, _ = evals.setup()
+                history = runs.kitchen.log(scenario)
+                labels = {"loved": "Loved", "liked": "Liked", "okay": "Okay", "skip": "Skip"}
+                for person in household["people"]:
+                    person["learned"] = [
+                        {"date": meal["at"][:10], "text": f"{meal['recipe']} — {labels[rating]}"}
+                        for meal in reversed(history)
+                        if (rating := meal["ratings"].get(person["id"])) in labels
+                    ][:5]
+                return self.send_json({"household": household, "cap_cents": scope.cap_cents})
             if method == "GET" and parts == ["config"]:
                 from meal_agent import evals, interactive
 

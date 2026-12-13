@@ -129,6 +129,27 @@ button { cursor: pointer; }
 .chip[aria-pressed="true"] { background: var(--orchid); }
 .tag { align-self: flex-start; padding: 4px 8px; border-radius: 6px; background: var(--card); font-size: 12px; font-weight: 700; }
 
+/* Family (#21) */
+.family-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.family-member { padding: 12px; gap: 6px; text-decoration: none; overflow-wrap: anywhere; }
+.family-member svg { align-self: center; height: 88px; }
+.family-member .tag { margin-top: auto; }
+.family-member.pet { grid-column: 1 / -1; flex-direction: row; flex-wrap: wrap; align-items: center; }
+.family-member.pet svg { width: 64px; height: 70px; }
+.family-member.pet .stack { flex: 1; }
+.family-add { border-style: dashed; }
+.button.family-add:disabled { opacity: 1; }
+.family-hero { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 0 12px;
+  margin: -14px -16px 2px; padding: 0 16px 16px; overflow-wrap: anywhere; }
+.family-hero a { grid-column: 1 / -1; padding: 12px 0; font-weight: 700; text-decoration: none; }
+.family-hero.lilac { background: var(--lilac); }
+.family-hero.sky { background: var(--sky); }
+.family-hero.pet, .family-member.pet { background: var(--sky-tint); }
+.family-chips .tag { background: var(--lilac); font-size: 14px; }
+.family-chips .tag:nth-child(3n+2) { background: var(--sky); }
+.family-chips .tag:nth-child(3n) { background: var(--orchid); }
+.family-chips.outlined .tag { background: white; border: 2px solid var(--ink); }
+
 /* Chat bubbles */
 .bubble { max-width: 300px; padding: 10px 14px; border-radius: 16px; background: var(--card); }
 .bubble.agent { align-self: flex-start; border-bottom-left-radius: 4px; }

@@ -13,6 +13,7 @@ async function call(method, path, body) {
 }
 
 export const api = {
+  household: (scenario) => call('GET', `/api/household?scenario=${encodeURIComponent(scenario)}`),
   config: () => call('GET', '/api/config'),
   evals: () => call('GET', '/api/evals'),
   runs: () => call('GET', '/api/runs'),

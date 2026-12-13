@@ -60,3 +60,36 @@ def test_each_screen_exports_what_the_shell_needs():
 
 def test_unknown_paths_are_not_found(get):
     assert get("/nope.js")[0] == 404
+
+
+def test_household_profiles_match_planner_and_scope(get):
+    import json
+
+    from meal_agent.evals import setup
+
+    household, _, scope, _ = setup()
+    status, kind, body = get("/api/household")
+    assert (status, kind) == (200, "application/json")
+    data = json.loads(body)
+    assert data["cap_cents"] == scope.cap_cents
+    family = data["household"]
+    assert family["dinner_time"] and isinstance(family["store_brand_ok"], bool)
+    assert [p["id"] for p in family["people"]] == [p.id for p in household.people]
+    for profile, person in zip(family["people"], household.people, strict=True):
+        assert profile["name"] == person.name and profile["produce"]
+        assert profile.get("strict_restrictions", []) == person.strict_restrictions
+        assert profile["likes"] == person.likes
+
+
+def test_family_shows_only_personal_ratings_in_selected_scenario(get, tmp_path):
+    import json
+
+    memory = tmp_path / "memory"
+    memory.mkdir(exist_ok=True)
+    meal = {"at": "2026-12-13T12:00:00+00:00", "recipe": "Rice bowl",
+            "ratings": {"p1": "liked", "p2": "didnt_try"}}
+    (memory / "meals_memory_demo.jsonl").write_text(json.dumps(meal) + "\n")
+    people = json.loads(get("/api/household?scenario=memory_demo")[2])["household"]["people"]
+    assert people[0]["learned"] == [{"date": "2026-12-13", "text": "Rice bowl — Liked"}]
+    assert people[1]["learned"] == []
+    assert get("/api/household?scenario=unknown")[0] == 400

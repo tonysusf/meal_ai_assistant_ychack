@@ -1,7 +1,28 @@
 {
   "id": "hh-demo",
+  "dinner_time": "6:30 PM",
+  "store_brand_ok": true,
   "people": [
-    {"id": "p1", "portions": 1.0, "likes": ["rice", "chicken"], "dislikes": []},
-    {"id": "p2", "portions": 1.0, "strict_restrictions": ["peanut"], "likes": ["rice", "vegetarian"], "dislikes": []}
+    {
+      "id": "p1",
+      "name": "Sam",
+      "produce": "pear",
+      "about": "Always up for a rice bowl.",
+      "portions": 1.0,
+      "likes": ["rice", "chicken"],
+      "dislikes": [],
+      "weekly_staples": ["rice"]
+    },
+    {
+      "id": "p2",
+      "name": "Jo",
+      "produce": "tomato",
+      "about": "Loves veggie dinners.",
+      "portions": 1.0,
+      "strict_restrictions": ["peanut"],
+      "likes": ["rice", "vegetarian"],
+      "dislikes": [],
+      "weekly_staples": ["rice"]
+    }
   ]
 }
