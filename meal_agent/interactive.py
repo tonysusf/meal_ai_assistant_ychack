@@ -1,4 +1,7 @@
-"""The `shop` task: one interactive weekly run for the demo household. Issue #24.
+"""The `interactive` task: one weekly run driven from the UI. Issue #24.
+
+Named `interactive`, not `shop`, so the live-store work can use `shop` and
+`checkout` for its two-step command-line flow.
 
 Reports every step through a `Mailbox` and waits for the user at the pantry
 question, the menu and the cart. Runs against the offline fixture store, or
@@ -82,7 +85,7 @@ def _run(args: dict, out: Path, box: Mailbox) -> None:
     def go(store):
         return run_week(household, scope, recipes, store, ledger, box.answer,
                         contingency=bool(args.get("contingency", True)),
-                        label=f"shop {sc['id']}", hooks=box)
+                        label=f"interactive {sc['id']}", hooks=box)
 
     if live:
         from meal_agent.browser import browser

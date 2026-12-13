@@ -136,7 +136,7 @@ meal_agent/
   guardrails.py        hard cap, label check, cart hash, may_submit, repair-attempt limit (#6, #7)
   evals.py             4 scenarios before/after + pantry-memory demo (#8, #13)
   events.py            run events and the three wait points; file mailbox (#24)
-  shop.py              the `shop` task: one interactive run for the demo household (#24)
+  interactive.py       the `interactive` task: one run driven from the UI (#24)
   fixtures/            household, recipes, catalog, scenarios (synthetic IDs)
   browser.py           Notte session that always closes
   tracing.py           TraceRoot spans; inputs and outputs are never captured
