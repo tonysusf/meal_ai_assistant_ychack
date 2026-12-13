@@ -244,29 +244,76 @@ function connect(view, shell) {
   shell.dock.replaceChildren(html`<div class="row cook-nav"><a class="button" href="#/chat">Not now</a><a class="button primary grow" href="#/welcome/6">Sign in to Instacart</a></div>`);
 }
 
-function connected(view, shell, config) {
-  if (config.live.signed_in) {
-    frame(view, shell, 6, "You're connected", 'A store account is signed in on this computer.', `
-      <div class="card lime">
-        <span class="label">You stay in control</span>
-        <p>Sous shows you the final cart and total every time. Nothing is ordered until you approve it, and never past ${money(config.cap_cents)}.</p>
-      </div>
-      <div class="notice">Before the first real order, check the account has a delivery address and a payment card. Sous stops at the last page if either is missing.</div>`);
-  } else {
-    frame(view, shell, 6, 'Not connected yet', "Signing in happens on the computer that runs Sous, in a browser window it opens for you.", `
-      <div class="card">
-        <span class="label">To connect</span>
-        <p>Run this, then sign in to Instacart in the window that opens:</p>
-        <code class="command">uv run main.py login</code>
-        <p class="small">Signing in from this screen comes later. Until then Sous plans meals and shops the demo store.</p>
-      </div>`);
+// Where the connection stands, and the button that starts the real sign-in (ui/connect.py).
+function connected(view, shell, config, redraw) {
+  const store = config.live.stores.find((s) => s.includes('instacart')) || config.live.stores[0];
+  const done = '<div class="row cook-nav"><a class="button primary grow" href="#/chat">Plan my first week</a></div>';
+  if (config.mode === 'vercel') {
+    frame(view, shell, 6, 'Demo store only', 'This hosted version never opens a real store.', `
+      <div class="card"><p>To shop at your own Instacart, run Sous on your computer. Everything else here works the same.</p></div>`);
+    shell.dock.replaceChildren(html`${done}`);
+    return null;
   }
-  shell.dock.replaceChildren(html`<div class="row cook-nav"><a class="button primary grow" href="#/chat">Plan my first week</a></div>`);
+  let stopped = false;
+  let timer = null;
+  const show = (link) => {
+    if (stopped) return;
+    view.replaceChildren();
+    const state = link.state;
+    if (state === 'opening' || state === 'waiting' || state === 'finishing') {
+      frame(view, shell, 6, state === 'finishing' ? 'Signed in. Finishing up' : 'Sign in to Instacart', 'A browser window has opened on this computer.', `
+        <ol class="card numbered">
+          <li><b>Sign in</b><span class="small">In that window. Sous can't see what you type.</span></li>
+          <li><b>Set your delivery address</b></li>
+          <li><b>Add a payment card</b><span class="small">A virtual card with a limit near ${money(config.cap_cents)} is the safest.</span></li>
+        </ol>
+        ${link.viewer_url ? `<a class="button" href="${esc(link.viewer_url)}" target="_blank" rel="noopener">Open the window again</a>` : ''}
+        <div class="notice">${state === 'opening' ? 'Opening the browser…' : state === 'finishing' ? `Saw your account${link.address ? ` (${esc(link.address)})` : ''}. Closing the window in a few seconds.` : 'Waiting for you to sign in. This checks every 15 seconds, for up to 12 minutes.'}</div>`);
+      shell.dock.replaceChildren(html`<div class="row cook-nav"><button class="button grow" id="cancel">Cancel</button></div>`);
+      shell.dock.querySelector('#cancel').addEventListener('click', () => api.cancelStore().then(show));
+      timer = setTimeout(() => api.store().then(show).catch(() => {}), 3000);
+    } else if (link.signed_in) {
+      if (store && link.state === 'connected') setDemo({ store });
+      frame(view, shell, 6, "You're connected", `${(link.store || store || 'The store').replace(/-/g, ' ')} is signed in on this computer.`, `
+        <ul class="card can">
+          <li><svg class="mark" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg><span>Signed in${link.connected_at ? ` on ${esc(new Date(link.connected_at).toLocaleDateString())}` : ''}</span></li>
+          ${link.address ? `<li><svg class="mark" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg><span>Delivering to ${esc(link.address)}</span></li>` : ''}
+        </ul>
+        <div class="card lime">
+          <span class="label">You stay in control</span>
+          <p>Sous shows you the final cart and total every time. Nothing is ordered until you approve it, and never past ${money(config.cap_cents)}.</p>
+        </div>
+        <div class="notice">${demo.store === store ? 'Sous will shop here for real from the next plan.' : 'Sous is still set to the demo store. Change "Where Sous shops" on the previous screen to shop here.'}
+          If the account has no payment card, Sous stops at the last page and tells you.</div>
+        ${link.connected_at ? '<button class="button" id="disconnect">Disconnect this account</button>' : ''}`);
+      view.querySelector('#disconnect')?.addEventListener('click', () => api.disconnectStore().then(() => { setDemo({ store: 'fixture' }); return api.store(); }).then(show));
+      shell.dock.replaceChildren(html`${done}`);
+    } else {
+      frame(view, shell, 6, 'Not connected yet', link.ready
+        ? 'Sous opens Instacart in a secure browser window. You sign in there yourself.'
+        : 'Connecting a real store needs a Notte key on the computer running Sous.', `
+        ${link.state === 'failed' ? `<div class="notice"><b>That didn't work.</b> ${esc(link.error || '')}</div>` : ''}
+        ${link.ready ? `<button class="button primary" id="open">Open the sign-in window</button>` : `
+        <div class="card">
+          <span class="label">To turn this on</span>
+          <p>Add <code>NOTTE_API_KEY</code> to the <code>.env</code> file next to Sous and start it again.</p>
+        </div>`}
+        <p class="small">Until then Sous plans meals and shops the demo store. Nothing real is ordered.</p>`);
+      view.querySelector('#open')?.addEventListener('click', (event) => {
+        event.target.disabled = true;
+        api.connectStore(store).then(show).catch((error) => show({ ...link, state: 'failed', error: error.message }));
+      });
+      shell.dock.replaceChildren(html`${done}`);
+    }
+  };
+  api.store().then(show).catch((error) => show({ state: 'failed', error: error.message, ready: config.live.ready, signed_in: config.live.signed_in }));
+  return () => { stopped = true; clearTimeout(timer); };
 }
 
 export function render(view, shell) {
   const step = Math.min(Math.max(Number(location.hash.split('/')[2]) || 1, 1), 6);
   let left = false;
+  let stop = null;
   Promise.all([api.config(), draft ? null : api.household(demo.scenario)]).then(([config, data]) => {
     if (left) return;
     if (data) load(data);
@@ -277,7 +324,7 @@ export function render(view, shell) {
       else if (step === 3) likes(view, shell);
       else if (step === 4) limits(view, shell, config);
       else if (step === 5) connect(view, shell);
-      else connected(view, shell, config);
+      else stop = connected(view, shell, config, draw);
     };
     draw();
   }).catch((error) => {
@@ -285,5 +332,5 @@ export function render(view, shell) {
     shell.setStatus('Offline');
     view.append(html`<div class="empty"><div class="notice">Can't reach the agent: ${esc(error.message)}</div></div>`);
   });
-  return () => { left = true; if (!dirty) draft = null; };  // unsaved edits survive moving between steps
+  return () => { left = true; if (stop) stop(); if (!dirty) draft = null; };  // unsaved edits survive moving between steps
 }

@@ -13,6 +13,10 @@ async function call(method, path, body) {
 }
 
 export const api = {
+  store: () => call('GET', '/api/store'),
+  connectStore: (store) => call('POST', '/api/store/connect', { store }),
+  cancelStore: () => call('POST', '/api/store/cancel', {}),
+  disconnectStore: () => call('POST', '/api/store/disconnect', {}),
   saveHousehold: (body) => call('POST', '/api/household', body),
   household: (scenario) => call('GET', `/api/household?scenario=${encodeURIComponent(scenario)}`),
   config: () => call('GET', '/api/config'),

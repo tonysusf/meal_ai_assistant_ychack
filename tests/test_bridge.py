@@ -632,3 +632,74 @@ def test_a_saved_household_and_cap_are_what_the_next_run_plans_for(api):
     # Back to the demo household.
     status, view = api("POST", "/api/household", {"reset": True})
     assert status == 200 and view["saved"] is False and api("GET", "/api/config")[1]["cap_cents"] == 3000
+
+
+# ---- connecting a real store from the app (#32) -----------------------------------------
+
+
+class FakeNotteSession:
+    session_id = "sess-1"
+    seen = 0
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        FakeNotteSession.closed = True
+
+    def execute(self, **step):
+        FakeNotteSession.went_to = step["url"]
+
+    def viewer_cdp(self):
+        FakeNotteSession.viewer_opened = True
+
+    def status(self):
+        return SimpleNamespace(viewer_url="https://viewer.example/sess-1")
+
+    def scrape(self, response_format, instructions):
+        FakeNotteSession.seen += 1
+        return response_format(signed_in=FakeNotteSession.seen >= 2, address_or_zip="94103")
+
+
+class FakeNotteClient:
+    def __init__(self, **kwargs):
+        self.profiles = SimpleNamespace(create=lambda name: SimpleNamespace(profile_id="prof-123"))
+
+    def Session(self, **options):
+        FakeNotteSession.options = options
+        return FakeNotteSession()
+
+
+def test_store_sign_in_from_the_app_saves_only_a_profile_reference(api, tmp_path, monkeypatch):
+    import notte_sdk
+
+    from ui import connect
+
+    monkeypatch.delenv("NOTTE_API_KEY", raising=False)
+    monkeypatch.delenv("NOTTE_PROFILE_ID", raising=False)
+    assert api("GET", "/api/store")[1] | {} == {"state": "idle", "ready": False, "signed_in": False, "store": None,
+                                                "address": None, "connected_at": None}
+    assert api("POST", "/api/store/connect", {})[0] == 409  # no Notte key: says so, opens nothing
+
+    monkeypatch.setenv("NOTTE_API_KEY", "test-key")
+    monkeypatch.setattr(notte_sdk, "NotteClient", FakeNotteClient)
+    monkeypatch.setattr(connect, "POLL_SECONDS", 0.05)
+    monkeypatch.setattr(connect, "SETTLE_SECONDS", 0.05)
+    FakeNotteSession.seen = 0
+    assert api("POST", "/api/store/connect", {"store": "corner shop"})[0] == 400
+    status, link = api("POST", "/api/store/connect", {"store": "instacart-safeway"})
+    assert status == 200 and link["state"] in ("opening", "waiting")
+    deadline = time.monotonic() + 10
+    while api("GET", "/api/store")[1]["state"] != "connected" and time.monotonic() < deadline:
+        time.sleep(0.05)
+    _, link = api("GET", "/api/store")
+    assert (link["state"], link["signed_in"], link["address"], link["store"]) == ("connected", True, "94103", "instacart-safeway")
+    assert FakeNotteSession.viewer_opened and FakeNotteSession.closed
+    assert FakeNotteSession.went_to.startswith("https://www.instacart.com/")
+    assert FakeNotteSession.options["profile"] == {"id": "prof-123", "persist": True}
+    saved = json.loads((tmp_path / "memory" / "store.json").read_text())
+    assert set(saved) == {"profile_id", "store", "address", "at"} and saved["profile_id"] == "prof-123"
+    assert api("GET", "/api/config")[1]["live"]["signed_in"] is True
+
+    _, link = api("POST", "/api/store/disconnect", {})
+    assert link["signed_in"] is False and not (tmp_path / "memory" / "store.json").exists()
