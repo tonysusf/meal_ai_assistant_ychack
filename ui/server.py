@@ -97,11 +97,11 @@ def make_handler(runs: Runs, output: Path):
 
         def api(self, method: str, parts: list[str], query: dict) -> None:
             if method == "GET" and parts == ["config"]:
-                from meal_agent import evals, shop
+                from meal_agent import evals, interactive
 
                 _, _, scope, _ = evals.setup()
                 return self.send_json({"mode": "local" if runs.local else "smol cloud",
-                                       "scenarios": shop.scenarios(), "cap_cents": scope.cap_cents})
+                                       "scenarios": interactive.scenarios(), "cap_cents": scope.cap_cents})
             if method == "GET" and parts == ["evals"]:
                 return self.send_json({"results": latest_evals(output)})
             if parts == ["runs"]:

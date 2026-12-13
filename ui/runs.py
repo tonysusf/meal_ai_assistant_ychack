@@ -1,4 +1,4 @@
-"""Host side of the run bridge (#24): start an interactive `shop` run and talk to it.
+"""Host side of the run bridge (#24): start an `interactive` run and talk to it.
 
 A run is the worker process plus its mailbox (see `meal_agent/events.py`):
 the worker appends events to `out/events.jsonl` and waits for replies in
@@ -271,9 +271,9 @@ class Runs:
         return self.memory / f"pantry_{scenario}.jsonl"
 
     def start(self, body: dict) -> Run:
-        from meal_agent import shop
+        from meal_agent import interactive
 
-        known = {s["id"] for s in shop.scenarios()}
+        known = {s["id"] for s in interactive.scenarios()}
         scenario = body.get("scenario", "memory_demo")
         store = body.get("store", "fixture")
         if scenario not in known:
@@ -304,7 +304,7 @@ class Runs:
         import main as launcher
 
         env = {} if self.local else {k: os.environ[k] for k in launcher.GUEST_KEYS if os.getenv(k)}
-        request = {"task": "shop", "args": args, "env": env}
+        request = {"task": "interactive", "args": args, "env": env}
         thread = threading.Thread(target=run.drive, args=(request,), name=f"run-{run_id}", daemon=True)
         self.threads.append(thread)
         thread.start()

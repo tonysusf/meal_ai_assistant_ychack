@@ -15,7 +15,7 @@ import smol
 
 import main
 from meal_agent import browser as browser_module
-from meal_agent import evals, shop
+from meal_agent import evals, interactive
 from meal_agent.agent import run_week
 from meal_agent.events import Hooks, Mailbox, MenuDecision, WaitTimeout
 from meal_agent.models import Authorization, PantryItem, Quote
@@ -260,7 +260,7 @@ def test_live_store_is_reported_as_not_built_yet(tmp_path, monkeypatch):
     monkeypatch.delenv("TRACEROOT_API_KEY", raising=False)
     files = {}
     with patch.object(browser_module, "NotteClient") as client:
-        worker = threading.Thread(target=lambda: files.update(names=shop.run(
+        worker = threading.Thread(target=lambda: files.update(names=interactive.run(
             {"scenario": "normal", "store": "live", "store_url": "https://store.example/",
              "wait_seconds": 10}, tmp_path)))
         worker.start()
@@ -338,7 +338,7 @@ def test_run_inside_a_smol_machine_uses_only_the_mailbox_files(tmp_path, monkeyp
     assert run.state == "finished", run.error
     assert run.finished_event()["data"]["status"] == "ordered"
     # The worker that ran is the uploaded copy, started from a request file it then deleted.
-    assert (guest.root / "tmp/app/meal_agent/shop.py").exists()
+    assert (guest.root / "tmp/app/meal_agent/interactive.py").exists()
     assert not (guest.root / "tmp/app/request.json").exists()
     # The smol token stays on the host; the machine is deleted; results came home.
     assert guest.deleted
