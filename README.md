@@ -75,13 +75,20 @@ run exactly as before; the approvals are extra gates.
 | `GET /api/runs/<id>?after=<seq>` | State, the event being waited on, and events after `seq` |
 | `POST /api/runs/<id>/reply` | Answer the waiting event (see `ui/server.py` for each reply shape) |
 | `POST /api/runs/<id>/cancel` | Stop a run |
-| `POST /api/memory/reset` | Forget pantry confirmations, so the next run asks again |
-| `GET /api/household` | Read-only Family profiles and order cap. Open `#/family` and tap a card for `#/family/<id>`. Dinner time and store-brand preferences are display only. |
+| `GET /api/runs/<id>/meals` | What an ordered run planned, with scaled quantities and cook-along steps (`ui/cooking.json`) |
+| `POST /api/runs/<id>/meals/<meal>/cooked` | Cooked and rated: `{ratings: {person: loved\|liked\|okay\|skip\|didnt_try}, leftovers, again, note, minutes}`. One record per meal in `memory/meals_<scenario>.jsonl`, for #10 |
+| `POST /api/memory/reset` | Forget pantry confirmations, cooked meals and ratings, so the next run starts fresh |
+| `GET /api/household?scenario=memory_demo` | Read-only Family profiles, up to five recent ratings per person (excluding “didn’t try”) and the order cap. Open `#/family` and tap a card for `#/family/<id>`. Dinner time and store-brand preferences are display only. |
 | `GET /api/config`, `GET /api/evals` | Scenarios and cap; latest eval `results.json` |
 
 Event types, in order of a normal run: `started`, `plan`, `question` → `answer`,
 `menu_approval` → `menu_decision`, `quote`, `repair` (then `plan` and `quote` again),
 `cart_approval` → `cart_decision`, `order`, `finished`. One run at a time.
+
+Meal ratings feed the next run in one way: a recipe someone rated **skip** gets
+`Recipe.penalty` in `meal_agent/interactive.py`, so the planner ranks it last. It is a soft
+ranking only: the recipe is still used when nothing else fits, and it never touches strict
+restrictions, the cap or approval. `started.last_choice` lists those recipes and why.
 
 **Live store from the app.** In Settings, set Store to "Live: instacart safeway" (needs
 `NOTTE_API_KEY`). A live run follows the two-step flow in `meal_agent/live.py` inside one
