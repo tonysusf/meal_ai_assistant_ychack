@@ -11,6 +11,8 @@
     GET  /api/runs/<id>/meals        what the run planned, with cook-along steps
     POST /api/runs/<id>/meals/<meal>/cooked   cooked and rated  {ratings, leftovers, again, note, minutes}
     POST /api/memory/reset           forget pantry confirmations, cooked meals and ratings
+    GET  /api/household              the household the app plans for (saved, else the demo fixture) and the cap
+    POST /api/household              save it  {people: [...], cap_cents}  or  {reset: true}
     GET  /api/receipts               receipts for confirmed orders, total spent, time-saved estimate
     GET  /api/evals                  latest eval results.json, if any
 
@@ -49,27 +51,36 @@ def dispatch(runs: Runs, output: Path, method: str, parts: list[str], query: dic
     def response(payload, status=200):
         return payload, status
 
-    if method == "GET" and parts == ["household"]:
-        from meal_agent import evals, interactive
+    if parts == ["household"]:
+        from meal_agent import interactive
+        from ui.household import HouseholdError
 
+        if method == "POST":
+            body = read_json()
+            if body.get("reset") is True:
+                runs.home.reset()
+            else:
+                try:
+                    runs.home.save(body)
+                except HouseholdError as exc:
+                    raise BridgeError(str(exc)) from None
         scenario = query.get("scenario", ["memory_demo"])[0]
         if scenario not in {s["id"] for s in interactive.scenarios()}:
             raise BridgeError("unknown scenario")
-        household = evals.load("household.json")  # includes display-only fields
-        _, _, scope, _ = evals.setup()
+        view = runs.home.view()
         history = runs.kitchen.log(scenario)
         labels = {"loved": "Loved", "liked": "Liked", "okay": "Okay", "skip": "Skip"}
-        for person in household["people"]:
+        for person in view["household"]["people"]:
             person["learned"] = [
                 {"date": meal["at"][:10], "text": f"{meal['recipe']} — {labels[rating]}"}
                 for meal in reversed(history)
                 if (rating := meal["ratings"].get(person["id"])) in labels
             ][:5]
-        return response({"household": household, "cap_cents": scope.cap_cents})
+        return response(view)
     if method == "GET" and parts == ["config"]:
         from meal_agent import evals, interactive
 
-        household, _, scope, _ = evals.setup()
+        household, _, scope, _ = runs.home.setup()
         return response({
             "household": household.model_dump(),  # who the demo plans for (onboarding, #32)
             "mode": "vercel" if runs.hosted else ("local" if runs.local else "smol cloud"),
@@ -111,7 +122,7 @@ def dispatch(runs: Runs, output: Path, method: str, parts: list[str], query: dic
         if len(parts) >= 3 and parts[2] == "meals":
             from meal_agent import evals
 
-            household, recipes, scope, _ = evals.setup()
+            household, recipes, scope, _ = runs.home.setup()
             try:
                 if method == "GET" and len(parts) == 3:
                     return response(runs.kitchen.meals(run, household, scope, recipes))

@@ -592,3 +592,43 @@ def test_comparing_stores_shows_each_total_and_orders_from_the_cheapest(api):
     compared2 = next(e for e in events2 if e["type"] == "comparison")["data"]
     assert compared2["reason"] == "the only store with everything on the list" and compared2["saving_cents"] is None
     assert (done2["status"], done2["authorization"]["store"], done2["changed_meals"]) == ("ordered", "corner-market", [])
+
+
+# ---- the household and cap set up in the app (#32) --------------------------------------
+
+
+def test_a_saved_household_and_cap_are_what_the_next_run_plans_for(api):
+    _, view = api("GET", "/api/household")
+    assert view["saved"] is False and [p["name"] for p in view["household"]["people"]] == ["Sam", "Jo"]
+    people = view["household"]["people"] + [
+        {"name": "Ada", "kind": "Kid", "portions": 0.5, "strict_restrictions": "Tree nuts, dairy", "likes": "Rice"},
+        {"name": "Biscuit", "is_pet": True, "kind": "Dog"},
+    ]
+    assert api("POST", "/api/household", {"people": people, "cap_cents": 100})[0] == 400       # cap too low
+    assert api("POST", "/api/household", {"people": [{"name": " "}], "cap_cents": 5000})[0] == 400  # no name
+    assert api("POST", "/api/household", {"people": [{"name": "Rex", "is_pet": True}], "cap_cents": 5000})[0] == 400
+    status, saved = api("POST", "/api/household", {"people": people, "cap_cents": 6000})
+    assert status == 200 and saved["saved"] is True and saved["cap_cents"] == 6000
+    ada = saved["household"]["people"][2]
+    assert (ada["id"], ada["strict_restrictions"], ada["likes"], ada["portions"]) == ("p3", ["tree_nut", "dairy"], ["rice"], 0.5)
+    # Jo's peanut rule came through the edit untouched.
+    assert saved["household"]["people"][1]["strict_restrictions"] == ["peanut"]
+
+    _, config = api("GET", "/api/config")
+    assert config["cap_cents"] == 6000 and [p["id"] for p in config["household"]["people"]] == ["p1", "p2", "p3"]
+
+    _, run = api("POST", "/api/runs", {"scenario": "normal"})
+    _, events = play(api, run["id"], APPROVE)
+    started, done = events[0]["data"], events[-1]["data"]
+    assert started["scope"]["cap_cents"] == 6000
+    assert [p["name"] for p in started["household"]["people"]] == ["Sam", "Jo", "Ada"]  # the dog is not planned for
+    assert all(m["eaters"] == ["p1", "p2", "p3"] for m in started["scope"]["meals"])
+    assert set(done["plan"]["servings"].values()) == {2.5}
+    assert "peanut_noodles" not in done["plan"]["meals"].values()
+    assert done["status"] == "ordered" and done["authorization"]["max_charge_cents"] <= 6000
+    _, eat = api("GET", f"/api/runs/{run['id']}/meals")
+    assert eat["people"] == {"p1": "Sam", "p2": "Jo", "p3": "Ada"}
+
+    # Back to the demo household.
+    status, view = api("POST", "/api/household", {"reset": True})
+    assert status == 200 and view["saved"] is False and api("GET", "/api/config")[1]["cap_cents"] == 3000
