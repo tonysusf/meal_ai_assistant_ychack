@@ -189,6 +189,32 @@ function cartLine(line) {
   </li>`;
 }
 
+// ---- #25: which store, and what the choice saved ----------------------------------
+
+function comparisonLine(data) {
+  const [best, ...rest] = data.options;
+  const others = rest.map((o) => `${title(o.store)} ${o.missing.length ? `is missing ${words(o.missing.join(', '))}` : money(o.total_cents)}`).join(', ');
+  return `Compared ${data.options.length} stores, all in: ${title(best.store)} ${money(best.total_cents)}${others ? `; ${others}` : ''}`;
+}
+
+function compareBlock(data) {
+  const rows = data.options.map((o, i) => `
+    <tr>
+      <td>${i === 0 ? '<b>' : ''}${esc(title(o.store))}${i === 0 ? '</b>' : ''}<span class="small"> · items ${money(o.items_cents)} + fees ${money(o.fees_cents)}</span>
+        ${o.missing.length ? `<br><span class="small">Missing: ${esc(words(o.missing.join(', ')))}</span>` : ''}
+        ${o.substitutes.length ? `<br><span class="small">Substitute for: ${esc(words(o.substitutes.join(', ')))}</span>` : ''}</td>
+      <td class="num">${i === 0 ? '<b>' : ''}${money(o.total_cents)}${i === 0 ? '</b>' : ''}</td>
+    </tr>`).join('');
+  const why = data.saving_cents != null
+    ? (data.saving_cents > 0 ? `${money(data.saving_cents)} less than the next store, fees included` : 'same price as the next store')
+    : data.reason;
+  return `
+    <div class="compare">
+      <p><span class="tag">Best price</span> <b>${esc(title(data.chosen))}</b>: ${esc(why)}.</p>
+      <table>${rows}</table>
+    </div>`;
+}
+
 function cartCard(context, event, active, busy) {
   const { total_cents: total, auth } = event.data;
   const quote = context.quote || { lines: [] };
@@ -206,6 +232,7 @@ function cartCard(context, event, active, busy) {
         <span class="small">${esc(quote.lines.length)} items</span>
       </div>
       <p class="small">${esc(title(auth.store))} · ${esc(auth.fulfillment)}</p>
+      ${context.comparison ? compareBlock(context.comparison) : ''}
       <ul class="lines">${first.map(cartLine).join('')}</ul>
       ${rest.length ? `<details><summary>See all ${esc(quote.lines.length)} items</summary><ul class="lines">${rest.map(cartLine).join('')}</ul></details>` : ''}
       <div class="stack tight small">
@@ -346,6 +373,9 @@ export function thread(run, config, extras = {}) {
         nodes.push(bubble('user', data.approved ? 'Menu approved' : 'Not this menu'));
         if (data.approved) nodes.push(step('Menu approved: building the cart at the store'));
       }
+    } else if (type === 'comparison') {
+      context.comparison = data;
+      nodes.push(step(comparisonLine(data)));
     } else if (type === 'quote') {
       context.quote = data.quote;
       context.lastQuote = data;
