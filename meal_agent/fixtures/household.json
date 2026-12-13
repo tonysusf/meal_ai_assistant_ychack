@@ -1,0 +1,7 @@
+{
+  "id": "hh-demo",
+  "people": [
+    {"id": "p1", "portions": 1.0, "likes": ["rice", "chicken"], "dislikes": []},
+    {"id": "p2", "portions": 1.0, "strict_restrictions": ["peanut"], "likes": ["rice", "vegetarian"], "dislikes": []}
+  ]
+}

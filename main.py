@@ -27,7 +27,9 @@ log = Console(stderr=True, markup=False, highlight=False)
 def sources() -> list[Path]:
     """Files uploaded to the guest: the worker, the package and the locked deps."""
     files = [ROOT / "worker.py", ROOT / "pyproject.toml", ROOT / "uv.lock"]
-    return files + sorted((ROOT / "meal_agent").glob("*.py"))
+    package = ROOT / "meal_agent"
+    return files + sorted(p for p in package.rglob("*") if p.suffix in (".py", ".json")
+                          and "__pycache__" not in p.parts)
 
 
 def run_cloud(task: str, args: dict, out: Path) -> list[str]:
@@ -40,7 +42,8 @@ def run_cloud(task: str, args: dict, out: Path) -> list[str]:
     log.print("Starting smol cloud machine")
     with Machine.create(config, ConnectOptions(target="cloud")) as machine:
         log.print(f"Preparing worker on {machine.id}")
-        machine.exec(["mkdir", "-p", f"{GUEST}/meal_agent"], ExecOptions(timeout=30))
+        dirs = sorted({f"{GUEST}/{p.parent.relative_to(ROOT)}" for p in sources()})
+        machine.exec(["mkdir", "-p", *dirs], ExecOptions(timeout=30))
         for path in sources():
             machine.write_file(f"{GUEST}/{path.relative_to(ROOT)}", path.read_bytes())
         setup = machine.exec(
@@ -97,10 +100,13 @@ def main() -> int:
     tasks = parser.add_subparsers(dest="task", required=True)
     smoke = tasks.add_parser("smoke", help="Open the store in Notte and screenshot it")
     smoke.add_argument("store_url", type=http_url)
+    tasks.add_parser("eval", help="Offline evals: 4 scenarios before/after, plus the pantry-memory demo")
     ns = parser.parse_args()
 
     load_dotenv(ROOT / ".env")
-    required = ["NOTTE_API_KEY"] if ns.local else ["NOTTE_API_KEY", "SMOL_CLOUD_TOKEN"]
+    required = ["NOTTE_API_KEY"] if ns.task == "smoke" else []
+    if not ns.local:
+        required.append("SMOL_CLOUD_TOKEN")
     missing = [name for name in required if not os.getenv(name)]
     if missing:
         parser.error("Missing " + ", ".join(missing) + ". Set environment variables or use .env")
@@ -118,6 +124,8 @@ def main() -> int:
         log.print(f"{type(exc).__name__}: {message}")
         return 1
     log.print(f"Saved files in {directory.resolve()}")
+    if (directory / "results.md").exists():
+        sys.stdout.write((directory / "results.md").read_text(encoding="utf-8").split("## Decision logs")[0])
     return 0
 
 

@@ -40,6 +40,43 @@ uv run --locked main.py --local smoke https://example.com   # worker on your com
 Each run writes to a new folder under `outputs/`. Look for the `meal_agent`
 trace in TraceRoot; its trace ID is in `metadata.json`.
 
+Evals: offline, reproducible, no Notte needed. Each agent run is its own TraceRoot trace.
+
+```sh
+uv run --locked main.py eval            # in a smol cloud machine
+uv run --locked main.py --local eval    # on your computer
+```
+
+Writes `results.md` (tables, trace IDs, decision log per run) and `results.json`.
+
+## Eval results
+
+Four scenarios, run with the contingency logic off ("before") and on ("after"),
+against a fixture store. Scored against ground truth the agent never sees.
+
+| Scenario | Before | After | What the agent did (after) |
+|---|---|---|---|
+| Normal order | pass | pass | ordered, $28.50 |
+| Out of stock (broccoli) | fail: shortfall | pass | swapped only dinner-1, $20.30 |
+| Incompatible substitute (peas → peanut snack) | fail: restriction violation | pass | rejected it, swapped only dinner-2, $29.80 |
+| Over cap ($31.70 vs $30) | fail: blocked | pass | swapped only dinner-2, $29.80 |
+| **Passed** | **1/4** | **4/4** | |
+
+Hard-cap violations are 0 in both modes: the cap is enforced in code at submit
+even when repair is off. Restriction violations go from 1 to 0, pantry shortfalls from 1 to 0.
+
+**Pantry memory** (same household run twice, no purchases or cooking in between).
+The pantry thinks there's 1 cup of rice, but it's an estimate; with the 15% cushion
+only 0.85 cup counts, short of the 1 cup two meals need, so the agent asks. The user
+confirms ¾ cup. Buying more breaks the cap, so the agent keeps dinner-1 and swaps dinner-2.
+
+| Mode | Run | Questions | Unnecessary | Shortfalls | Budget violations | Pantry events added |
+|---|---|---|---|---|---|---|
+| memory off | 1 | 1 | 0 | 0 | 0 | 1 |
+| memory off | 2 | 1 | **1** | 0 | 0 | 1 |
+| memory on | 1 | 1 | 0 | 0 | 0 | 1 |
+| memory on | 2 | **0** | 0 | 0 | 0 | **0** |
+
 ## Tests
 
 ```sh
@@ -56,8 +93,13 @@ worker.py              one run; executes inside the smol machine (or locally wit
 meal_agent/
   models.py            shared data contract: plan, cart quote, Issue, authorization, order (#3)
   planner.py           restriction screening, ranking, plan, replan only affected meals (#4)
-  shopping.py          Notte: search store, pick packages, quote the cart (#5)
-  guardrails.py        hard cap, cart hash, may_submit, repair-attempt limit (#6, #7)
+  pantry.py            pantry memory: append-only event ledger, cushion on estimates only (#13)
+  agent.py             one run: plan, ask, quote, check, repair, authorize, order (#6)
+  store.py             Store interface + offline FixtureStore used by evals
+  shopping.py          NotteStore: the live store, same interface (#5, #7)
+  guardrails.py        hard cap, label check, cart hash, may_submit, repair-attempt limit (#6, #7)
+  evals.py             4 scenarios before/after + pantry-memory demo (#8, #13)
+  fixtures/            household, recipes, catalog, scenarios (synthetic IDs)
   browser.py           Notte session that always closes
   tracing.py           TraceRoot spans; inputs and outputs are never captured
   smoke.py             stack-check task
@@ -67,6 +109,7 @@ tests/                 offline tests
 ### Adding a task
 
 1. Write the function in `meal_agent/`, taking `(args, out_dir)` and returning the output file names.
+   To run the agent against the live store, pass a `NotteStore` to `agent.run_week` instead of a `FixtureStore`.
 2. Register it in `TASKS` in `worker.py`.
 3. Add a subcommand for it in `main.py`.
 
@@ -74,7 +117,7 @@ Wrap each meaningful step with `traced("name", "tool", fn)` so it shows up as a 
 
 ### How a cloud run works
 
-`main.py` creates a smol machine, uploads `worker.py`, `meal_agent/`, `pyproject.toml`
+`main.py` creates a smol machine, uploads `worker.py`, `meal_agent/` (code and fixtures), `pyproject.toml`
 and `uv.lock`, installs dependencies, then sends the task and the Notte, TraceRoot and LLM
 keys over stdin. The smol token never leaves your computer. Results are downloaded and the
 machine is deleted, even on failure; a 15-minute TTL bounds interrupted runs.

@@ -1,0 +1,30 @@
+[
+  {"id": "chicken_rice_bowl", "name": "Chicken rice bowl", "kind": "dinner", "servings": 2, "prep_minutes": 25,
+   "tags": ["rice", "chicken"],
+   "ingredients": [
+     {"ingredient": "rice", "quantity": 0.5, "unit": "cup"},
+     {"ingredient": "chicken", "quantity": 1, "unit": "lb"},
+     {"ingredient": "broccoli", "quantity": 1, "unit": "head"},
+     {"ingredient": "soy_sauce", "quantity": 2, "unit": "tbsp"}]},
+  {"id": "veggie_fried_rice", "name": "Veggie fried rice", "kind": "dinner", "servings": 2, "prep_minutes": 20,
+   "tags": ["rice", "vegetarian"],
+   "ingredients": [
+     {"ingredient": "rice", "quantity": 0.5, "unit": "cup"},
+     {"ingredient": "eggs", "quantity": 3, "unit": "each"},
+     {"ingredient": "peas", "quantity": 1, "unit": "cup"},
+     {"ingredient": "carrots", "quantity": 0.5, "unit": "lb"},
+     {"ingredient": "soy_sauce", "quantity": 2, "unit": "tbsp"}]},
+  {"id": "lentil_soup", "name": "Lentil and spinach soup", "kind": "dinner", "servings": 2, "prep_minutes": 35,
+   "tags": ["soup", "vegetarian"],
+   "ingredients": [
+     {"ingredient": "lentils", "quantity": 1, "unit": "cup"},
+     {"ingredient": "carrots", "quantity": 0.5, "unit": "lb"},
+     {"ingredient": "onion", "quantity": 1, "unit": "each"},
+     {"ingredient": "spinach", "quantity": 3, "unit": "oz"}]},
+  {"id": "peanut_noodles", "name": "Peanut noodles", "kind": "dinner", "servings": 2, "prep_minutes": 20,
+   "tags": ["noodles", "vegetarian", "rice"], "contains": ["peanut"],
+   "ingredients": [
+     {"ingredient": "noodles", "quantity": 8, "unit": "oz"},
+     {"ingredient": "peanut_butter", "quantity": 4, "unit": "tbsp"},
+     {"ingredient": "carrots", "quantity": 0.5, "unit": "lb"}]}
+]
