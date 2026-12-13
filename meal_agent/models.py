@@ -69,6 +69,7 @@ class Recipe(BaseModel):
     prep_minutes: int
     tags: list[str] = []
     contains: list[str] = []  # allergens / restricted items in the recipe
+    penalty: float = 0.0  # soft ranking only, set from meal ratings (#22); never a hard filter
     ingredients: list[RecipeIngredient]
 
 
