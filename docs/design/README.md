@@ -49,3 +49,10 @@ the app (Figtree 800 for headings, DM Sans for body).
   virtual-card line need backend support that doesn't exist yet. Level 2.
 - **Steps and the contingency card** (#18) are in the app but not in the pictures.
 - **Family** shows Sam and Jo from the demo fixture. Pet rows appear only for people marked `is_pet`. Empty sections are omitted. Chat opens without editing the household.
+- **Eat shows the meals of the last order, not a day.** The plan has meal slots but no days,
+  and the demo week is two dinners, so there is no day strip, and no breakfast, snack or
+  pet rows yet. Each meal has one button, **Cook**; rating happens at the end of cooking.
+- **Cook-along steps** are written per recipe in `ui/cooking.json`, with the plan's scaled
+  quantities filled in. A recipe without written steps says so.
+- **Rating a meal does not change the pantry.** The record keeps what the meal used; taking
+  it off the pantry ledger is #10.
