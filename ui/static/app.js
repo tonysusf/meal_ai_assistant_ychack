@@ -1,7 +1,7 @@
 // App shell: header, tab bar and hash routing. Issue #16.
 // Each screen is a module in views/ exporting { title, status?, tab?, back?, render(view, shell) }.
 // render() fills the <main> element; it may return a cleanup function, called on leaving.
-import { initAuth, signIn, signedIn, signOut } from './auth.js';
+import { initAuth, signIn, signedIn, signOut, needsOnboarding } from './auth.js';
 import * as chat from './views/chat.js';
 import * as eat from './views/eat.js';
 import * as family from './views/family.js';
@@ -58,7 +58,10 @@ function show() {
   view.focus({ preventScroll: true });
 }
 
-function openApp() {
+async function openApp() {
+  // Straight after signing up, signing in or choosing guest: a new user sets up their household first.
+  const fresh = !location.hash.replace(/^#\/?/, '');
+  if (fresh && await needsOnboarding()) history.replaceState(null, '', '#/welcome/1');
   window.addEventListener('hashchange', show);
   show();
 }
