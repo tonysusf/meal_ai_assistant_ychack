@@ -69,11 +69,14 @@ export function accountCard() {
 }
 
 export function signIn(view, proceed) {
-  view.replaceChildren(html`<section class="empty sign-in">
-    <span class="label">Welcome to Sous</span>
-    <h2 class="display big">What’s for dinner?</h2>
-    <p>Plan meals around your household, your pantry and your budget.</p>
-    <div class="card">
+  document.body.classList.add('intro');
+  const leave = () => { document.body.classList.remove('intro'); proceed(); };
+  view.replaceChildren(html`<section class="sign-in">
+    <img class="hero" src="/art/intro-hero.jpg" alt="" width="390" height="460">
+    <div class="stack words">
+      <span class="label">Welcome to Sous</span>
+      <h2 class="display big">What’s for dinner?</h2>
+      <p>Plan meals around your household, your pantry and your budget.</p>
       <div id="google-button">Loading Google sign-in…</div>
       <button class="button" id="guest">Try as guest</button>
       <p class="small">Guest plans stay separate. Signing in won’t connect a grocery store or place an order.</p>
@@ -83,7 +86,7 @@ export function signIn(view, proceed) {
   const button = view.querySelector('#google-button');
   const error = view.querySelector('[role=alert]');
   const guest = view.querySelector('#guest');
-  guest.onclick = () => { useGuest(true); proceed(); };
+  guest.onclick = () => { useGuest(true); leave(); };
   loadGoogle().then((gis) => {
     if (!button.isConnected) return;
     gis.initialize({

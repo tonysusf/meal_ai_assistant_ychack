@@ -40,6 +40,15 @@ the app (Figtree 800 for headings, DM Sans for body).
 | 15 | Eat: cook along | [15](15-eat-cook-along.png) | #22 | not built |
 | 16 | Eat: meal feedback | [16](16-eat-meal-feedback.png) | #22, #10 | not built |
 
+## The current look (supersedes the colours in the pictures)
+
+The app now uses the palette and art Lindsey supplied on 13 Dec: cream ground `#FDF0D8`,
+yellow `#FFD31A` for the header and calls to action, mint `#ADEBD1`, sky `#7FD3FF`, pink
+`#FDB6CF`, black `#141414`. Calls to action have a 2px black outline and a hard 4px black
+shadow. Characters are her sixteen picture tiles (`ui/static/art/char-*.png`), the tab bar is
+three cut-out icons with a yellow bar under the active one, and the sign-in screen opens
+with her pot illustration. The screen layouts in the pictures below still apply.
+
 ## Where the built app differs from the pictures, on purpose
 
 - **Menu approval comes before the cart.** The pictures predate it; the built flow is
