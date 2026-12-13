@@ -10,6 +10,8 @@ decision is traced in **TraceRoot**.
 
 Plan and team split: see the pinned tracking issue (#12).
 
+[Demo storefront and checkout evidence](docs/storefront.md) · Eden Foods, verified cart only.
+
 ## Setup
 
 Install [uv](https://docs.astral.sh/uv/), then from the repo root:
