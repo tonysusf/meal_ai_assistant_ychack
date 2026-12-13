@@ -74,7 +74,42 @@ function mealCard(meal) {
     </section>`;
 }
 
+// Before anyone is set up there is nothing to plan for: ask who we are feeding first.
+// The demo household is one tap away, and is only used if that is chosen.
+let household = null;
+
+function setup(view, shell, redraw) {
+  shell.dock.replaceChildren();
+  view.append(html`
+    <div class="empty start">
+      <div class="stack">
+        <h2 class="display big">Who are we feeding?</h2>
+        <p>Tell me who is at the table and what they can't eat. Then I can plan meals, check the pantry and shop.</p>
+      </div>
+      <a class="button primary" id="set-up" href="#/welcome/1">Add your household</a>
+      <button class="button" id="use-demo">Try it with a demo household</button>
+      <div class="notice" id="bridge" hidden></div>
+    </div>`);
+  view.querySelector('#use-demo').addEventListener('click', (event) => {
+    event.target.disabled = true;
+    api.saveHousehold({ people: household.household.people, cap_cents: household.cap_cents })
+      .then((saved) => { household = saved; redraw(); })
+      .catch((error) => {
+        event.target.disabled = false;
+        const notice = view.querySelector('#bridge');
+        notice.hidden = false;
+        notice.textContent = `Couldn't set that up: ${error.message}`;
+      });
+  });
+}
+
 function starter(view, shell, redraw) {
+  if (!household) {
+    api.household(demo.scenario).then((data) => { household = data; redraw(); })
+      .catch((error) => { household = { saved: true }; redraw(); shell.setStatus(`Offline: ${error.message}`); });
+    return;
+  }
+  if (!household.saved) return setup(view, shell, redraw);
   const arrow = '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M10 5l7 7-7 7"/></svg>';
   view.append(html`
     <div class="empty start">
@@ -129,6 +164,7 @@ function starter(view, shell, redraw) {
 }
 
 export function render(view, shell) {
+  household = null;  // look again each time Chat opens: it may just have been set up
   function draw() {
     shell.setStatus(statusLine(run));
     if (!run.state) {

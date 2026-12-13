@@ -21,7 +21,16 @@ function chips(values, outlined = false) {
   return row;
 }
 
-function overview(view, shell, { household, cap_cents }) {
+function overview(view, shell, { household, cap_cents, saved }) {
+  if (!saved) {  // a new household: nobody is filled in for them
+    shell.setStatus('Nobody yet');
+    view.append(html`<div class="empty"><div class="card">
+      <h2 class="display">Who are we feeding?</h2>
+      <p>Add the people and pets in your household, what each can’t eat, and what they like. Sous plans around them.</p>
+      <a class="button primary" href="#/welcome/1">Add your household</a>
+    </div></div>`);
+    return;
+  }
   const { people } = household;
   const pets = people.filter(p => p.is_pet).length;
   const count = people.length - pets;

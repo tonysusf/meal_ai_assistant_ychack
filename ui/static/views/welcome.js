@@ -24,7 +24,8 @@ function load(data) {
   draft = {
     cap: data.cap_cents,
     saved: !!data.saved,
-    people: data.household.people.map((p) => ({
+    // A new household starts empty: one blank row, nothing filled in for them.
+    people: (data.saved ? data.household.people : [{ name: '', kind: 'Adult' }]).map((p) => ({
       ...p, kind: p.is_pet ? 'Pet' : p.kind || 'Adult',
       cant: [...(p.strict_restrictions || [])],
       likesText: list(p.likes), dislikesText: list(p.dislikes), goalText: (p.nutrition_goals || []).join(', '),
@@ -141,8 +142,9 @@ function cant(view, shell) {
       <div class="row wrap">
         <button class="chip" data-cant="none" aria-pressed="${!p.cant.length}">None</button>
         ${CANT.map(([id, text]) => `<button class="chip" data-cant="${id}" aria-pressed="${p.cant.includes(id)}">${text}</button>`).join('')}
+        <button class="chip" data-other-toggle="${i}" aria-pressed="${other.length > 0 || p.otherOpen === true}" aria-controls="other-wrap-${i}">Other</button>
       </div>
-      <label class="stack tight small" for="other-${i}">Anything else, separated by commas
+      <label class="stack tight small" id="other-wrap-${i}" for="other-${i}" ${other.length || p.otherOpen ? '' : 'hidden'}>Write it in. Separate more than one with commas
         <input class="field" id="other-${i}" data-other="${i}" type="text" value="${esc(list(other))}" placeholder="Sesame, tree nuts…" autocomplete="off">
       </label>
     </div>`; }).join(''));
@@ -157,12 +159,29 @@ function cant(view, shell) {
     root.querySelector(`[data-person="${event.target.dataset.other}"] [data-cant="none"]`).setAttribute('aria-pressed', String(!person.cant.length));
   });
   root.addEventListener('click', (event) => {
+    const toggle = event.target.closest('[data-other-toggle]');
+    if (toggle) {
+      const person = draft.people[Number(toggle.dataset.otherToggle)];
+      const wrap = root.querySelector(`#other-wrap-${toggle.dataset.otherToggle}`);
+      person.otherOpen = wrap.hidden;
+      if (!person.otherOpen) { person.cant = person.cant.filter(known); wrap.querySelector('input').value = ''; dirty = true; }
+      wrap.hidden = !person.otherOpen;
+      toggle.setAttribute('aria-pressed', String(person.otherOpen));
+      root.querySelector(`[data-person="${toggle.dataset.otherToggle}"] [data-cant="none"]`).setAttribute('aria-pressed', String(!person.cant.length));
+      if (person.otherOpen) wrap.querySelector('input').focus();
+      return;
+    }
     const chip = event.target.closest('[data-cant]');
     if (!chip) return;
     const card = chip.closest('[data-person]');
     const person = draft.people[Number(card.dataset.person)];
     const value = chip.dataset.cant;
-    if (value === 'none') { person.cant = []; card.querySelector('[data-other]').value = ''; }
+    if (value === 'none') {
+      person.cant = []; person.otherOpen = false;
+      card.querySelector('[data-other]').value = '';
+      card.querySelector('[id^=other-wrap]').hidden = true;
+      card.querySelector('[data-other-toggle]').setAttribute('aria-pressed', 'false');
+    }
     else person.cant = person.cant.includes(value) ? person.cant.filter((c) => c !== value) : [...person.cant, value];
     dirty = true;
     for (const c of card.querySelectorAll('[data-cant]')) {
