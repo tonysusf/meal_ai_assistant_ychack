@@ -128,13 +128,21 @@ def approve_and_checkout(directory: Path, ns) -> Path:
 def login(store_name: str) -> int:
     """Create a Notte profile and let the user sign in to the store themselves.
 
-    Runs on this computer only. The password goes from the user's keyboard into the
-    remote browser; it never passes through this code. Prints NOTTE_PROFILE_ID for .env.
+    Opens Notte's live, interactive browser view on this computer. The password or
+    one-time code goes from the user's keyboard into the remote browser; it never
+    passes through this code. Polls until the store shows a signed-in account.
     """
+    import time
+
     from notte_sdk import NotteClient
+    from pydantic import BaseModel
 
     from meal_agent.browser import NOTTE_URL
     from meal_agent.shopping import PROFILES
+
+    class SignedIn(BaseModel):
+        signed_in: bool
+        address_or_zip: str | None = None
 
     profile = PROFILES[store_name]
     client = NotteClient(api_key=os.environ["NOTTE_API_KEY"], server_url=NOTTE_URL)
@@ -142,11 +150,27 @@ def login(store_name: str) -> int:
     log.print(f"Created Notte profile {created.profile_id}")
     with client.Session(profile={"id": created.profile_id, "persist": True},
                         max_duration_minutes=15, open_viewer=False) as session:
-        session.execute(type="goto", url=profile.cart_url)
-        session.viewer_browser()
-        log.print("A live browser tab opened. Sign in there, set your delivery address (or pickup),")
-        log.print("and save a payment method, ideally a virtual card with a hard limit.")
-        input("Press Enter here when you are signed in... ")
+        session.execute(type="goto", url=profile.orders_url)
+        session.viewer_cdp()
+        log.print(f"Live browser opened (Notte session {session.session_id}).")
+        log.print("Sign in there, set your delivery address, and save a payment method")
+        log.print("(ideally a virtual card with a hard limit). Waiting up to 12 minutes...")
+        deadline = time.monotonic() + 12 * 60
+        while time.monotonic() < deadline:
+            time.sleep(15)
+            try:
+                state = session.scrape(response_format=SignedIn, instructions=(
+                    "Is a user signed in to this store (account menu or name visible, no login "
+                    "form or 'Log in' button)? What delivery address or ZIP is shown?"))
+            except Exception:
+                continue
+            if state.signed_in:
+                log.print(f"Signed in. Delivery location: {state.address_or_zip or 'unknown'}")
+                time.sleep(20)  # let the user finish address/payment edits
+                break
+        else:
+            log.print("Did not detect a sign-in; the profile was not confirmed.")
+            return 1
     log.print("Saved. Add this line to .env:")
     log.print(f"NOTTE_PROFILE_ID={created.profile_id}")
     return 0
