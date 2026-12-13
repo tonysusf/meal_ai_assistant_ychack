@@ -53,6 +53,8 @@ the app (Figtree 800 for headings, DM Sans for body).
   saves, and the next plan uses the household and cap. Likes and dislikes are comma lists
   matched to recipe tags, not free text. Weekly budget, the slider and the delivery window are
   left out because nothing reads them.
+- **Add a meal matches words, not meaning.** It knows the demo recipes only, has no day or
+  per-person variations, and "Add to the week" means first choice in the next plan.
 - **Eat shows the meals of the last order, not a day.** The plan has meal slots but no days,
   and the demo week is two dinners, so there is no day strip, and no breakfast, snack or
   pet rows yet. Each meal has one button, **Cook**; rating happens at the end of cooking.

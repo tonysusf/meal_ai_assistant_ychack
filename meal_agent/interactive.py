@@ -34,6 +34,7 @@ from meal_agent.store import FixtureStore, Product
 
 PANTRY = "pantry.jsonl"
 LIVE_STORE = "instacart-safeway"
+WANT_BONUS = 100.0  # a recipe the household asked for outranks likes and pantry use
 SKIP_PENALTY = 100.0  # larger than any score a recipe can earn from likes and pantry use
 
 
@@ -174,6 +175,9 @@ def _run(args: dict, out: Path, box: Mailbox) -> None:
     # nothing else fits the meal, so a skip can never leave a meal unplanned.
     skipped = {k: v for k, v in (args.get("skip_recipes") or {}).items() if any(r.id == k for r in recipes)}
     recipes = [r.model_copy(update={"penalty": SKIP_PENALTY}) if r.id in skipped else r for r in recipes]
+    # Asked for from the start screen (#31): ranked first. Still subject to every hard filter.
+    wanted = [w for w in args.get("want_recipes") or [] if any(r.id == w for r in recipes) and w not in skipped]
+    recipes = [r.model_copy(update={"penalty": -WANT_BONUS}) if r.id in wanted else r for r in recipes]
     names = {r.id: r.name for r in recipes}
 
     box.emit(
@@ -182,6 +186,7 @@ def _run(args: dict, out: Path, box: Mailbox) -> None:
         store="live" if live else args.get("store", "fixture"),
         contingency=bool(args.get("contingency", True)),
         memory=bool(carried),
+        wanted=[{"recipe_id": w, "name": names[w]} for w in wanted],
         last_choice=[{"recipe_id": k, "name": names[k], "reason": v} for k, v in skipped.items()],
         household=household.model_dump(),
         scope=scope.model_dump(),

@@ -293,6 +293,11 @@ code { font-size: 13px; background: var(--ground); padding: 2px 6px; border-radi
 .compare .num { text-align: right; white-space: nowrap; padding-right: 0; }
 .compare .tag { background: var(--sky); }
 
+/* Add a meal, use what we have (#31 level 2) */
+.idea { align-self: stretch; gap: 6px; }
+.idea .tag { background: var(--orchid); text-transform: uppercase; letter-spacing: 0.06em; }
+.start .bubble.user { align-self: flex-end; }
+.start .bubble.agent { align-self: flex-start; }
 /* Editing the household (#32 level 2) */
 .person-row .chip { min-height: 40px; padding: 0 10px; font-size: 13px; }
 .chip.remove { padding: 0 12px; }

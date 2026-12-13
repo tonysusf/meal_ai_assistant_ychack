@@ -341,6 +341,7 @@ export function thread(run, config, extras = {}) {
       context.started = data;
       nodes.push(bubble('user', 'Plan this week'));
       nodes.push(bubble('agent', `On it. Planning ${data.scope.meals.length} meals, staying under ${money(data.scope.cap_cents)}.`));
+      for (const asked of data.wanted || []) nodes.push(step(`${asked.name} goes first: you asked for it`));
       for (const skipped of data.last_choice || []) nodes.push(step(`${skipped.name} is my last choice this week: ${skipped.reason}`));
     } else if (type === 'browser') {
       nodes.push(step(data.step === 'checkout' ? 'Opened a fresh browser at the store to check out' : 'Opened a browser at the store'));

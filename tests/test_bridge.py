@@ -703,3 +703,38 @@ def test_store_sign_in_from_the_app_saves_only_a_profile_reference(api, tmp_path
 
     _, link = api("POST", "/api/store/disconnect", {})
     assert link["signed_in"] is False and not (tmp_path / "memory" / "store.json").exists()
+
+
+# ---- add a meal, use what we have (#31 level 2) ------------------------------------------
+
+
+def test_asking_for_a_meal_puts_it_first_in_the_next_plan_but_never_past_a_strict_rule(api):
+    _, found = api("GET", "/api/ideas?q=something+with+lentils&scenario=normal")
+    card = found["match"]
+    assert card["recipe_id"] == "lentil_soup" and card["can_plan"] and card["for"] == ["Sam", "Jo"]
+    assert card["to_buy"] and card["estimate_cents"] > 0 and not card["not_for"]
+    assert api("GET", "/api/ideas?q=tacos+friday&scenario=normal")[1]["match"] is None  # unknown dish: says so
+
+    # The peanut dish is shown honestly and cannot be added: Jo can't have it.
+    _, peanut = api("GET", "/api/ideas?q=peanut+noodles&scenario=normal")
+    assert peanut["match"]["not_for"] == {"Jo": ["peanut"]} and peanut["match"]["can_plan"] is False
+    assert api("POST", "/api/ideas/want", {"scenario": "normal", "recipe_id": "peanut_noodles"})[0] == 409
+    assert api("POST", "/api/ideas/want", {"scenario": "normal", "recipe_id": "moon_cheese"})[0] == 404
+
+    # Without the ask, the normal week has no lentil soup. With it, it does, and it still orders.
+    _, before = api("POST", "/api/runs", {"scenario": "normal"})
+    _, events = play(api, before["id"], APPROVE)
+    assert "lentil_soup" not in events[-1]["data"]["plan"]["meals"].values()
+    assert api("POST", "/api/ideas/want", {"scenario": "normal", "recipe_id": "lentil_soup"})[1]["wants"] == ["lentil_soup"]
+    _, run = api("POST", "/api/runs", {"scenario": "normal"})
+    _, events = play(api, run["id"], APPROVE)
+    assert [w["recipe_id"] for w in events[0]["data"]["wanted"]] == ["lentil_soup"]
+    done = events[-1]["data"]
+    assert done["status"] == "ordered" and "lentil_soup" in done["plan"]["meals"].values()
+    # Served: the ask is not repeated next week.
+    assert api("GET", "/api/ideas?q=lentil&scenario=normal")[1]["wants"] == []
+
+    # Use what we have: every plannable recipe, fewest things to buy first.
+    _, pantry = api("GET", "/api/ideas/pantry?scenario=normal")
+    counts = [len(i["to_buy"]) for i in pantry["ideas"]]
+    assert counts == sorted(counts) and "peanut_noodles" not in [i["recipe_id"] for i in pantry["ideas"]]

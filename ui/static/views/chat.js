@@ -13,7 +13,7 @@ let config = null;  // /api/config, loaded once
 const extras = {};  // per finished run: the previous run of the same situation, saved feedback
 let extrasFor = null;
 
-const EXAMPLES = ['plan this week', 'tacos friday', 'something with the chicken'];
+const EXAMPLES = ['plan this week', 'something with the chicken', 'lentil soup'];
 const said = [];  // what was typed on the start screen, and Sous's answers
 
 function begin() {
@@ -25,12 +25,53 @@ function begin() {
 }
 
 // Until single meals exist (#31, level 2), the only thing a message can start is the week.
+// A message either starts the week, or names a meal: Sous looks it up among the recipes it
+// knows (#31 level 2). There is no language model behind this yet; it matches words.
 function say(text, redraw) {
   const message = text.trim();
   if (!message) return;
   if (/\b(plan|week|groceries|shop)\b/i.test(message)) { begin(); return; }
-  said.push(['user', message], ['agent', "Today I can plan the whole week and shop for it. One-off meals and pantry-only ideas are coming. Tap \"Plan the whole week\" to start."]);
+  said.push(['user', message]);
   redraw();
+  api.idea(message, demo.scenario).then(({ match, known }) => {
+    if (match) said.push(['agent', 'Here is what that would take.'], ['card', match]);
+    else said.push(['agent', `I don't have a recipe for that yet. Right now I know: ${known.join(', ')}.`]);
+  }).catch((error) => said.push(['agent', `I couldn't look that up: ${error.message}`])).finally(redraw);
+}
+
+function useWhatWeHave(redraw) {
+  said.push(['user', 'Use what we have']);
+  redraw();
+  api.pantryIdeas(demo.scenario).then(({ ideas, pantry }) => {
+    const ready = ideas.filter((idea) => !idea.to_buy.length);
+    said.push(['agent', `${pantry.length ? `The pantry has ${pantry.join(', ')}. ` : 'The pantry is empty. '}${
+      ready.length ? 'These need no shopping:' : 'Nothing can be made from that alone. These need the least bought:'}`]);
+    for (const idea of (ready.length ? ready : ideas).slice(0, 2)) said.push(['card', idea]);
+  }).catch((error) => said.push(['agent', `I couldn't check the pantry: ${error.message}`])).finally(redraw);
+}
+
+function want(recipe, redraw) {
+  api.want(demo.scenario, recipe).then(({ name }) => {
+    for (const entry of said) if (entry[0] === 'card' && entry[1].recipe_id === recipe) entry[1].added = true;
+    said.push(['agent', `Added. ${name} is first in line when I plan the week. Nothing is bought until you approve the cart.`]);
+  }).catch((error) => said.push(['agent', `I couldn't add that: ${error.message}`])).finally(redraw);
+}
+
+function mealCard(meal) {
+  const blocked = Object.entries(meal.not_for).map(([who, rules]) => `${who} (${rules.join(', ').replace(/_/g, ' ')})`);
+  return `
+    <section class="card outlined idea" aria-label="${esc(meal.name)}">
+      <span class="tag">${esc(meal.kind)}</span>
+      <h2 class="display">${esc(meal.name)}</h2>
+      <p><b>Time:</b> ${esc(meal.prep_minutes)} min${meal.too_long ? ', longer than this week allows' : ''}</p>
+      <p><b>For:</b> ${esc(meal.for.join(', ') || 'nobody')}${blocked.length ? `. <b>Not safe for:</b> ${esc(blocked.join(', '))}` : ''}</p>
+      <p><b>You have:</b> ${esc(meal.have.join(', ') || 'none of it yet')}</p>
+      <p><b>To buy:</b> ${meal.to_buy.length ? `${esc(meal.to_buy.join(', '))}. About ${money(meal.estimate_cents)} at the demo store, before fees` : 'nothing'}${
+        meal.unavailable.length ? `. Out of stock: ${esc(meal.unavailable.join(', ').replace(/_/g, ' '))}` : ''}</p>
+      ${meal.added ? '<p class="highlight"><b>In line for this week.</b></p>'
+        : meal.can_plan ? `<div class="row"><button class="button primary grow" data-want="${esc(meal.recipe_id)}">Add to the week</button><button class="button" data-drop="${esc(meal.recipe_id)}">Not this</button></div>`
+        : `<p class="notice">I can't add this: ${blocked.length ? "it isn't safe for everyone at the table" : 'it does not fit this week'}.</p>`}
+    </section>`;
 }
 
 function starter(view, shell, redraw) {
@@ -44,21 +85,21 @@ function starter(view, shell, redraw) {
       <button class="starter lime" id="plan-week">
         <span class="stack tight"><span class="display">Plan the whole week</span><span class="small">Every meal for the household, then the shop</span></span>${arrow}
       </button>
-      <div class="starter orchid soon" aria-disabled="true">
-        <span class="stack tight"><span class="display">Add a meal</span><span class="small">One dinner, lunch or snack, any day</span></span><span class="tag">Coming soon</span>
-      </div>
-      <div class="starter sky soon" aria-disabled="true">
-        <span class="stack tight"><span class="display">Use what we have</span><span class="small">Something from the pantry, no shopping</span></span><span class="tag">Coming soon</span>
-      </div>
+      <button class="starter orchid" id="add-meal">
+        <span class="stack tight"><span class="display">Add a meal</span><span class="small">Name a dish or an ingredient</span></span>${arrow}
+      </button>
+      <button class="starter sky" id="use-pantry">
+        <span class="stack tight"><span class="display">Use what we have</span><span class="small">What the pantry already covers</span></span>${arrow}
+      </button>
       <h3 class="label">Or just say it</h3>
       <div class="row wrap">${EXAMPLES.map((e) => `<button class="chip" data-say="${esc(e)}">${esc(e)}</button>`).join('')}</div>
-      ${said.map(([who, text]) => `<div class="bubble ${who}">${esc(text)}</div>`).join('')}
+      ${said.map(([who, text]) => (who === 'card' ? mealCard(text) : `<div class="bubble ${who}">${esc(text)}</div>`)).join('')}
       <div class="notice" id="bridge" hidden></div>
     </div>`);
   shell.dock.replaceChildren(html`
     <form class="composer" id="composer">
       <label class="visually-hidden" for="message">Message Sous</label>
-      <input id="message" class="field" type="text" autocomplete="off" placeholder="Tacos on Friday…">
+      <input id="message" class="field" type="text" autocomplete="off" placeholder="A dish or an ingredient…">
       <button class="send" aria-label="Send"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
     </form>`);
   const notice = view.querySelector('#bridge');
@@ -75,6 +116,12 @@ function starter(view, shell, redraw) {
     shell.setStatus('Offline');
   });
   view.querySelector('#plan-week').addEventListener('click', begin);
+  view.querySelector('#use-pantry').addEventListener('click', () => useWhatWeHave(redraw));
+  view.querySelector('#add-meal').addEventListener('click', () => {
+    said.push(['agent', 'What do you feel like? Name a dish or an ingredient.']);
+    redraw();
+    shell.dock.querySelector('#message')?.focus();
+  });
   shell.dock.querySelector('#composer').addEventListener('submit', (event) => {
     event.preventDefault();
     say(shell.dock.querySelector('#message').value, redraw);
@@ -130,6 +177,8 @@ export function render(view, shell) {
     else if ('declineCart' in data) reply({ approved: false });
     else if ('newRun' in data) clear();
     else if ('say' in data) say(data.say, draw);
+    else if ('want' in data) want(data.want, draw);
+    else if ('drop' in data) { const i = said.findIndex((e) => e[0] === 'card' && e[1].recipe_id === data.drop); if (i >= 0) said.splice(i, 1); draw(); }
     else if ('amount' in data) {
       const note = view.querySelector('#feedback-note')?.value || '';
       api.feedback(run.id, { amount: data.amount, note }).then((saved) => { extras.feedback = saved.feedback; draw(); })
