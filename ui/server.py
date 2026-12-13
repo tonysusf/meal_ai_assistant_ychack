@@ -11,6 +11,9 @@
     GET  /api/runs/<id>/meals        what the run planned, with cook-along steps
     POST /api/runs/<id>/meals/<meal>/cooked   cooked and rated  {ratings, leftovers, again, note, minutes}
     POST /api/memory/reset           forget pantry confirmations, cooked meals and ratings
+    GET  /api/ideas?q=<phrase>       the recipe a phrase matches, as a meal card
+    GET  /api/ideas/pantry           recipes ranked by how little they need bought
+    POST /api/ideas/want             ask for a recipe in the next plan  {scenario, recipe_id}
     GET  /api/receipts               receipts for confirmed orders, total spent, time-saved estimate
     GET  /api/evals                  latest eval results.json, if any
 
@@ -42,6 +45,39 @@ def latest_evals(output: Path) -> dict | None:
     """The newest results.json written by `main.py eval`."""
     found = sorted(output.glob("*/results.json"), key=lambda p: p.stat().st_mtime, reverse=True)
     return json.loads(found[0].read_text(encoding="utf-8")) if found else None
+
+
+def ideas_api(runs: Runs, method: str, parts: list[str], query: dict, read_json) -> dict:
+    """Add a meal and use what we have (#31): GET /api/ideas?q=, GET /api/ideas/pantry, POST /api/ideas/want."""
+    from meal_agent import evals, interactive
+    from ui import ideas
+
+    household, recipes, scope, spec = evals.setup()
+    body = read_json() if method == "POST" else {}
+    scenario_id = (body.get("scenario") if method == "POST" else query.get("scenario", ["memory_demo"])[0]) or "memory_demo"
+    try:
+        scenario = interactive.scenario(spec, scenario_id)
+    except ValueError:
+        raise BridgeError("unknown scenario") from None
+    pantry = ideas.pantry_state(runs.memory, scenario)
+    store = evals.make_store(scenario.get("catalog"))
+    wants = runs.wants.get(scenario_id)
+    if method == "GET" and parts == []:
+        text = query.get("q", [""])[0][:200]
+        found = ideas.find(text, recipes)
+        return {"asked": text, "match": ideas.card(found, household, scope, pantry, store) if found else None,
+                "known": [r.name for r in recipes], "wants": wants}
+    if method == "GET" and parts == ["pantry"]:
+        return {"ideas": ideas.from_pantry(recipes, household, scope, pantry, store), "wants": wants,
+                "pantry": [ideas.amount(i.quantity, i.unit, i.ingredient) for i in pantry.values() if i.quantity > 0]}
+    if method == "POST" and parts == ["want"]:
+        recipe = next((r for r in recipes if r.id == body.get("recipe_id")), None)
+        if recipe is None:
+            raise BridgeError("no such recipe", 404)
+        if not ideas.card(recipe, household, scope, pantry, store)["can_plan"]:
+            raise BridgeError("that recipe is not safe or not possible for this household, so it cannot be added", 409)
+        return {"wants": runs.wants.add(scenario_id, recipe.id), "name": recipe.name}
+    raise BridgeError("not found", 404)
 
 
 def dispatch(runs: Runs, output: Path, method: str, parts: list[str], query: dict, read_json):
@@ -83,6 +119,8 @@ def dispatch(runs: Runs, output: Path, method: str, parts: list[str], query: dic
             "traceroot_url": (os.getenv("TRACEROOT_HOST_URL") or "https://app.traceroot.ai")
             if not runs.hosted and os.getenv("TRACEROOT_API_KEY") else None,
         })
+    if parts[:1] == ["ideas"]:
+        return response(ideas_api(runs, method, parts[1:], query, read_json))
     if method == "GET" and parts == ["receipts"]:
         return response(runs.receipts.summary())
     if method == "GET" and parts == ["evals"]:

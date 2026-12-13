@@ -21,6 +21,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from ui.meals import Kitchen, names_of
+from ui.ideas import Wants
 from ui.receipts import Receipts
 
 from meal_agent.events import EVENTS, REPLIES
@@ -300,6 +301,7 @@ class Runs:
         self.memory = output / "memory"
         self.kitchen = Kitchen(self.memory)  # cooked meals and ratings (#22)
         self.receipts = Receipts(output)  # one per confirmed order (#26)
+        self.wants = Wants(self.memory)  # recipes asked for with "Add to the week" (#31)
 
     def _memory_file(self, scenario: str) -> Path:
         return self.memory / f"pantry_{scenario}.jsonl"
@@ -335,6 +337,9 @@ class Runs:
             skips = self.kitchen.skips(scenario, names_of(evals.setup()[0]))
             if skips:
                 args["skip_recipes"] = skips
+            wants = self.wants.get(scenario)
+            if wants:
+                args["want_recipes"] = wants
 
         return args
 
@@ -361,6 +366,9 @@ class Runs:
     def _finished(self, run: Run) -> None:
         """Keep what the household confirmed, so the next run does not ask again."""
         self.receipts.save(run)
+        done = (run.finished_event() or {}).get("data", {})
+        if done.get("status") == "ordered":
+            self.wants.served(run.args["scenario"], set(done["plan"]["meals"].values()))
         ledger = self.output / run.id / "out" / "pantry.jsonl"
         if ledger.exists():
             self.memory.mkdir(parents=True, exist_ok=True)
@@ -404,3 +412,4 @@ class Runs:
             for f in self.memory.glob("pantry_*.jsonl"):
                 f.unlink()
         self.kitchen.forget()
+        self.wants.forget()
