@@ -27,16 +27,20 @@ function begin() {
 
 // Until single meals exist (#31, level 2), the only thing a message can start is the week.
 // A message either starts the week, or names a meal: Sous looks it up among the recipes it
-// knows (#31 level 2). There is no language model behind this yet; it matches words.
+// knows (#31 level 2). With OPENAI_API_KEY set on the server, OpenAI reads the message and says
+// which of those it is (ui/llm.py); without it the server matches words. Obvious "plan the week"
+// messages start straight away without a round trip.
 function say(text, redraw) {
   const message = text.trim();
   if (!message) return;
   if (/\b(plan|week|groceries|shop)\b/i.test(message)) { begin(); return; }
   said.push(['user', message]);
   redraw();
-  api.idea(message, demo.scenario).then(({ match, known }) => {
-    if (match) said.push(['agent', 'Here is what that would take.'], ['card', match]);
-    else said.push(['agent', `I don't have a recipe for that yet. Right now I know: ${known.join(', ')}.`]);
+  api.idea(message, demo.scenario).then(({ match, known, intent, reply }) => {
+    if (intent === 'plan_week') { said.pop(); begin(); return; }
+    if (intent === 'use_pantry') { said.pop(); useWhatWeHave(redraw); return; }
+    if (match) said.push(['agent', reply || 'Here is what that would take.'], ['card', match]);
+    else said.push(['agent', reply || `I don't have a recipe for that yet. Right now I know: ${known.join(', ')}.`]);
   }).catch((error) => said.push(['agent', `I couldn't look that up: ${error.message}`])).finally(redraw);
 }
 

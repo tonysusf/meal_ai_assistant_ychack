@@ -914,3 +914,78 @@ def test_private_notte_sessions_across_guests_and_accounts(tmp_path, monkeypatch
         server.server_close()
         for user in users:
             user.close()
+
+
+# ---- OpenAI behind the chat box (ui/llm.py) ----------------------------------------------
+
+
+class FakeOpenAI:
+    """Stands in for api.openai.com: records the request, answers with the given content."""
+
+    def __init__(self, content):
+        self.content, self.requests = content, []
+
+    def __call__(self, request, timeout=None):
+        import io
+
+        self.requests.append(request)
+        if isinstance(self.content, Exception):
+            raise self.content
+        return io.BytesIO(json.dumps({"choices": [{"message": {"content": self.content}}]}).encode())
+
+
+def test_without_a_key_the_chat_box_matches_words_and_calls_nobody(api, monkeypatch):
+    from ui import llm
+
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    fake = FakeOpenAI("{}")
+    monkeypatch.setattr(llm.urllib.request, "urlopen", fake)
+    _, found = api("GET", "/api/ideas?q=something+with+lentils&scenario=normal")
+    assert found["match"]["recipe_id"] == "lentil_soup" and found["llm"] is None and found["intent"] is None
+    assert fake.requests == [] and api("GET", "/api/config")[1]["llm"] is False
+
+
+def test_with_a_key_openai_reads_the_message_but_the_rules_stay_in_code(api, monkeypatch):
+    from ui import llm
+
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-not-real")
+    monkeypatch.setenv("OPENAI_MODEL", "test-model")
+    fake = FakeOpenAI(json.dumps({"intent": "add_meal", "recipe_id": "lentil_soup", "reply": "Soup weather! Here is what it takes."}))
+    monkeypatch.setattr(llm.urllib.request, "urlopen", fake)
+
+    # No word in the message matches a recipe: the model made the link, the card is ours.
+    status, found = api("GET", "/api/ideas?q=it+is+freezing+I+want+something+cosy&scenario=normal")
+    assert status == 200 and found["match"]["recipe_id"] == "lentil_soup"
+    assert found["reply"].startswith("Soup weather") and found["llm"] == "test-model" and found["intent"] == "add_meal"
+    assert "sk-test-not-real" not in json.dumps(found)  # the key never reaches the browser
+    assert "sk-test-not-real" not in json.dumps(api("GET", "/api/config")[1]) and api("GET", "/api/config")[1]["llm"] is True
+
+    sent = fake.requests[0]
+    assert sent.full_url == llm.URL and sent.get_header("Authorization") == "Bearer sk-test-not-real"
+    body = json.loads(sent.data)
+    assert body["model"] == "test-model" and "cosy" in body["messages"][1]["content"]
+    assert "Sam" not in sent.data.decode() and "Jo" not in json.dumps(body["messages"][0])  # no household sent
+
+    # The model picking a recipe does not make it safe: the card still refuses it for Jo.
+    fake.content = json.dumps({"intent": "add_meal", "recipe_id": "peanut_noodles", "reply": "Noodles it is."})
+    _, peanut = api("GET", "/api/ideas?q=noodles&scenario=normal")
+    assert peanut["match"]["can_plan"] is False and "Jo" in peanut["match"]["not_for"]
+    assert api("POST", "/api/ideas/want", {"scenario": "normal", "recipe_id": "peanut_noodles"})[0] == 409
+
+    # A recipe the model made up is dropped; intents pass through.
+    fake.content = json.dumps({"intent": "add_meal", "recipe_id": "moon_cheese", "reply": "I can't make that yet."})
+    assert api("GET", "/api/ideas?q=moon+cheese&scenario=normal")[1]["match"] is None
+    fake.content = json.dumps({"intent": "plan_week", "recipe_id": None, "reply": "On it."})
+    assert api("GET", "/api/ideas?q=sort+out+food+for+us&scenario=normal")[1]["intent"] == "plan_week"
+
+
+def test_if_openai_fails_or_talks_nonsense_the_chat_box_still_answers(api, monkeypatch):
+    import urllib.error
+
+    from ui import llm
+
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-not-real")
+    for broken in (urllib.error.URLError("down"), TimeoutError(), "not json", json.dumps({"intent": "buy_everything"}), json.dumps([1])):
+        monkeypatch.setattr(llm.urllib.request, "urlopen", FakeOpenAI(broken))
+        status, found = api("GET", "/api/ideas?q=something+with+lentils&scenario=normal")
+        assert status == 200 and found["match"]["recipe_id"] == "lentil_soup" and found["llm"] is None
