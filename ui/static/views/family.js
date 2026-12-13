@@ -2,28 +2,12 @@
 import { api, esc, html, money } from '../api.js';
 
 import { demo } from '../demo.js';
+import { character, characterOf, tint } from '../characters.js';
 
 export const title = 'Who we feed';
 
-function portrait(person) {
-  const pear = person.produce === 'pear';
-  return html`
-    <svg aria-hidden="true" width="96" height="104" viewBox="0 0 96 104"
-         stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5">
-      <ellipse cx="48" cy="91" rx="27" ry="4" opacity=".13" stroke="none"/>
-      <path d="M37 76l-3 14h-7m32-14 3 14h7" fill="none"/>
-      <g ${pear ? '' : 'hidden'}>
-        <path d="M46 27q1-10 9-16" fill="none"/>
-        <path d="M48 21Q33 23 32 9Q46 8 48 21" fill="#64B269"/>
-        <path d="M33 34C37 18 59 18 63 34S80 53 78 68C75 91 21 91 18 68C16 53 29 50 33 34Z" fill="var(--lime)"/>
-      </g>
-      <g ${pear ? 'hidden' : ''}>
-        <path d="M48 31C4 18 1 88 48 83C95 88 92 18 48 31Z" fill="#FF795F"/>
-        <path d="M47 30Q41 19 29 20L40 30L29 37L47 34L59 41L55 32L69 24L52 27L54 16Z" fill="var(--lime)"/>
-      </g>
-      <path d="M37 51v4m22-4v4" stroke-width="4"/>
-      <path d="M43 59q5 7 10 0M25 54l-4 5m50-5 4 5" fill="none"/>
-    </svg>`;
+function portrait(person, index = 0) {
+  return html`${character(characterOf(person, index), 96)}`;
 }
 
 const name = p => [p.name || p.id, p.age].filter(v => v != null).join(', ');
@@ -50,14 +34,15 @@ function overview(view, shell, { household, cap_cents }) {
 
   const grid = document.createElement('div');
   grid.className = 'family-grid';
-  for (const p of people) {
+  for (const [i, p] of people.entries()) {
     const link = document.createElement('a');
     link.href = '#/family/' + encodeURIComponent(p.id);
     link.className = 'card family-member ' + color(p);
     const never = restrictions(p);
     const headline = never.length ? 'No ' + never.join(' or ') + ', ever' :
       p.nutrition_goals?.[0] || (p.likes?.length ? 'Loves ' + p.likes[0] : '');
-    link.append(portrait(p), html`<div class="stack">
+    link.style.background = tint(characterOf(p, i));
+    link.append(portrait(p, i), html`<div class="stack">
       <h2 class="display">${esc(name(p))}</h2>
       <p class="small">${esc(p.about)}</p>
     </div>`);
@@ -75,12 +60,13 @@ function overview(view, shell, { household, cap_cents }) {
   view.append(grid, card, html`<a class="button primary family-add" href="#/welcome/1">Edit household: people, rules, budget</a>`);
 }
 
-function detail(view, shell, p) {
+function detail(view, shell, p, index = 0) {
   shell.setTitle('Family');
   shell.setStatus('Profile');
   const header = document.createElement('div');
   header.className = 'family-hero ' + color(p);
-  header.append(html`<a href="#/family">‹ Family</a>`, portrait(p),
+  header.style.background = tint(characterOf(p, index));
+  header.append(html`<a href="#/family">‹ Family</a>`, portrait(p, index),
     html`<div class="stack"><h2 class="display big">${esc(name(p))}</h2><p>${esc(p.about)}</p></div>`);
   const never = restrictions(p);
   view.append(header, html`
@@ -125,7 +111,7 @@ export function render(view, shell) {
     view.replaceChildren();
     if (!id) return overview(view, shell, data);
     const person = data.household.people.find(p => encodeURIComponent(p.id) === id);
-    if (person) detail(view, shell, person);
+    if (person) detail(view, shell, person, data.household.people.indexOf(person));
     else shell.go('family');
   }).catch(() => {
     if (!left) view.replaceChildren(html`<p role="alert">Couldn’t load the household.</p>

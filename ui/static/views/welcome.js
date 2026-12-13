@@ -4,13 +4,13 @@
 // Every Next saves what was changed (POST /api/household). The next plan uses it.
 import { api, html, esc, money } from '../api.js';
 import { demo, setDemo } from '../demo.js';
+import { CHARACTERS, character, characterOf, tint } from '../characters.js';
 
 export const title = 'Household';
 export const status = '';
 export const tab = 'family';
 
 const STEPS = 4;
-const COLOURS = ['var(--lime)', 'var(--orchid)', 'var(--sky)', 'var(--lilac)'];
 const KINDS = ['Adult', 'Kid', 'Pet'];
 const CANT = [['peanut', 'Peanuts'], ['dairy', 'Dairy'], ['gluten', 'Gluten'], ['egg', 'Eggs'], ['shellfish', 'Shellfish']];
 const list = (values) => (values || []).map((w) => w.replace(/_/g, ' ')).join(', ');
@@ -18,6 +18,7 @@ const list = (values) => (values || []).map((w) => w.replace(/_/g, ' ')).join(',
 // What is being edited. Loaded once from the server, kept while the app is open.
 let draft = null;
 let dirty = false;
+let picking = null;  // which row's character library is open
 
 function load(data) {
   draft = {
@@ -45,13 +46,11 @@ function payload() {
   return body;
 }
 
-// A flat character: one shape, two dot eyes, a smile, on a colour block.
+// Each person's character on its colour block. A pet gets an animal.
 function face(index, pet) {
-  return `<span class="face" style="background:${COLOURS[index % COLOURS.length]}" aria-hidden="true">
-    <svg viewBox="0 0 40 40">${pet
-      ? '<path d="M9 12l5 6h12l5-6v14a9 9 0 0 1-9 9h-4a9 9 0 0 1-9-9z"/>'
-      : '<path d="M20 7c8 0 13 6 13 14s-5 13-13 13S7 29 7 21 12 7 20 7z"/>'}
-      <circle class="eye" cx="15.5" cy="20" r="1.8"/><circle class="eye" cx="24.5" cy="20" r="1.8"/><path class="mouth" d="M15 26c3 3 7 3 10 0"/></svg></span>`;
+  const person = draft.people[index] || {};
+  const id = characterOf({ ...person, is_pet: pet }, index);
+  return `<span class="face" style="background:${tint(id)}">${character(id, 40)}</span>`;
 }
 
 function frame(view, shell, step, heading, line, body) {
@@ -93,15 +92,17 @@ function nav(shell, view, next, label, extra = '') {
 // ---- 1: who ------------------------------------------------------------------------
 
 function who(view, shell, redraw) {
-  const root = frame(view, shell, 1, 'Who are we feeding?', 'First names are enough. Tap the label to switch between adult, kid and pet.', `
+  const root = frame(view, shell, 1, 'Who are we feeding?', 'Tap a character to choose one. Tap the label to switch between adult, kid and pet.', `
     <ul class="eat-list">
       ${draft.people.map((p, i) => `
         <li class="card person-row">
-          ${face(i, p.kind === 'Pet')}
+          <button class="pick" data-pick="${i}" aria-expanded="${picking === i}" aria-label="Choose a character for ${esc(p.name || 'this one')}">${face(i, p.kind === 'Pet')}</button>
           <label class="visually-hidden" for="name-${i}">Name</label>
           <input class="field" id="name-${i}" data-name="${i}" type="text" maxlength="40" value="${esc(p.name || '')}" placeholder="${p.kind === 'Pet' ? "Pet's name" : 'First name'}" autocomplete="off">
           <button class="chip" data-kind="${i}" aria-label="Kind: ${esc(p.kind)}. Tap to change">${esc(p.kind)}</button>
           <button class="chip remove" data-remove="${i}" aria-label="Remove ${esc(p.name || 'this one')}" ${draft.people.length === 1 ? 'disabled' : ''}>✕</button>
+          ${picking === i ? `<div class="library" role="group" aria-label="Characters">${
+            CHARACTERS.filter((c) => c.pet === (p.kind === 'Pet')).map((c) => `<button class="option" data-character="${c.id}" data-for="${i}" aria-pressed="${characterOf({ ...p, is_pet: p.kind === 'Pet' }, i) === c.id}" aria-label="${c.name}" style="background:${tint(c.id)}">${character(c.id, 40)}</button>`).join('')}</div>` : ''}
         </li>`).join('')}
     </ul>
     <div class="row">
@@ -116,8 +117,10 @@ function who(view, shell, redraw) {
     const button = event.target.closest('button');
     if (!button) return;
     const data = button.dataset;
+    if (data.pick) { picking = picking === Number(data.pick) ? null : Number(data.pick); redraw(); return; }
+    if (data.character) { draft.people[Number(data.for)].produce = data.character; picking = null; dirty = true; redraw(); return; }
     if (data.add) draft.people.push({ name: '', kind: data.add, cant: [], likesText: '', dislikesText: '', goalText: '' });
-    else if (data.kind) { const p = draft.people[Number(data.kind)]; p.kind = KINDS[(KINDS.indexOf(p.kind) + 1) % KINDS.length]; }
+    else if (data.kind) { const p = draft.people[Number(data.kind)]; p.kind = KINDS[(KINDS.indexOf(p.kind) + 1) % KINDS.length]; p.produce = null; }
     else if (data.remove) draft.people.splice(Number(data.remove), 1);
     else return;
     dirty = true;

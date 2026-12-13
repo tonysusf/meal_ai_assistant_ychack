@@ -15,6 +15,9 @@ from meal_agent import evals
 from meal_agent.models import Household, WeekScope
 
 MAX_PEOPLE = 8
+# The character library in ui/static/characters.js.
+CHARACTERS = {"pear", "tomato", "carrot", "blueberry", "lemon", "avocado", "broccoli", "strawberry", "eggplant",
+              "mushroom", "corn", "onion", "dog", "cat", "fish", "bunny"}
 CAP_RANGE = (500, 100_000)  # cents
 
 
@@ -69,7 +72,7 @@ def clean(body: dict) -> dict:
             "nutrition_goals": [str(g).strip()[:60] for g in (raw.get("nutrition_goals") or []) if str(g).strip()][:5]
             if isinstance(raw.get("nutrition_goals", []), list) else [str(raw["nutrition_goals"]).strip()[:60]],
             "about": str(raw.get("about") or "")[:120],
-            "produce": raw.get("produce") if raw.get("produce") in ("pear", "tomato") else ("pear" if n % 2 else "tomato"),
+            "produce": raw.get("produce") if raw.get("produce") in CHARACTERS else None,  # None: the app picks by position
             "weekly_staples": tokens(raw.get("weekly_staples", [])),
         }
         people.append(person)
