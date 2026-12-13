@@ -22,6 +22,8 @@ from uuid import uuid4
 
 from ui.meals import Kitchen, names_of
 from ui.ideas import Wants
+from ui.connect import StoreLink
+from ui.household import HouseholdStore
 from ui.receipts import Receipts
 
 from meal_agent.events import EVENTS, REPLIES
@@ -302,6 +304,8 @@ class Runs:
         self.kitchen = Kitchen(self.memory)  # cooked meals and ratings (#22)
         self.receipts = Receipts(output)  # one per confirmed order (#26)
         self.wants = Wants(self.memory)  # recipes asked for with "Add to the week" (#31)
+        self.home = HouseholdStore(self.memory)  # who we plan for, and the cap (#32)
+        self.link = StoreLink(self.memory)  # a real store account, connected from the app (#32)
 
     def _memory_file(self, scenario: str) -> Path:
         return self.memory / f"pantry_{scenario}.jsonl"
@@ -326,15 +330,16 @@ class Runs:
                 "wait_seconds": min(float(body.get("wait_seconds", 300)), 600)}
         if store == "live":
             args["live_store"] = live_store
+        saved = self.home.saved()
+        if saved:  # the household set up in the app, and its cap
+            args["home"] = saved
         # Pantry memory: what the household told us in earlier runs of this scenario.
         memory = self._memory_file(scenario)
         if body.get("memory", True) is not False and memory.exists():
             args["pantry"] = memory.read_text(encoding="utf-8").splitlines()
         # Meal memory: a recipe someone said to skip becomes the planner's last choice.
         if body.get("memory", True) is not False:
-            from meal_agent import evals
-
-            skips = self.kitchen.skips(scenario, names_of(evals.setup()[0]))
+            skips = self.kitchen.skips(scenario, names_of(self.home.setup()[0]))
             if skips:
                 args["skip_recipes"] = skips
             wants = self.wants.get(scenario)

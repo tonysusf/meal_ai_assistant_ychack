@@ -592,3 +592,149 @@ def test_comparing_stores_shows_each_total_and_orders_from_the_cheapest(api):
     compared2 = next(e for e in events2 if e["type"] == "comparison")["data"]
     assert compared2["reason"] == "the only store with everything on the list" and compared2["saving_cents"] is None
     assert (done2["status"], done2["authorization"]["store"], done2["changed_meals"]) == ("ordered", "corner-market", [])
+
+
+# ---- the household and cap set up in the app (#32) --------------------------------------
+
+
+def test_a_saved_household_and_cap_are_what_the_next_run_plans_for(api):
+    _, view = api("GET", "/api/household")
+    assert view["saved"] is False and [p["name"] for p in view["household"]["people"]] == ["Sam", "Jo"]
+    people = view["household"]["people"] + [
+        {"name": "Ada", "kind": "Kid", "portions": 0.5, "strict_restrictions": "Tree nuts, dairy", "likes": "Rice"},
+        {"name": "Biscuit", "is_pet": True, "kind": "Dog"},
+    ]
+    assert api("POST", "/api/household", {"people": people, "cap_cents": 100})[0] == 400       # cap too low
+    assert api("POST", "/api/household", {"people": [{"name": " "}], "cap_cents": 5000})[0] == 400  # no name
+    assert api("POST", "/api/household", {"people": [{"name": "Rex", "is_pet": True}], "cap_cents": 5000})[0] == 400
+    status, saved = api("POST", "/api/household", {"people": people, "cap_cents": 6000})
+    assert status == 200 and saved["saved"] is True and saved["cap_cents"] == 6000
+    ada = saved["household"]["people"][2]
+    assert (ada["id"], ada["strict_restrictions"], ada["likes"], ada["portions"]) == ("p3", ["tree_nut", "dairy"], ["rice"], 0.5)
+    # Jo's peanut rule came through the edit untouched.
+    assert saved["household"]["people"][1]["strict_restrictions"] == ["peanut"]
+
+    _, config = api("GET", "/api/config")
+    assert config["cap_cents"] == 6000 and [p["id"] for p in config["household"]["people"]] == ["p1", "p2", "p3"]
+
+    _, run = api("POST", "/api/runs", {"scenario": "normal"})
+    _, events = play(api, run["id"], APPROVE)
+    started, done = events[0]["data"], events[-1]["data"]
+    assert started["scope"]["cap_cents"] == 6000
+    assert [p["name"] for p in started["household"]["people"]] == ["Sam", "Jo", "Ada"]  # the dog is not planned for
+    assert all(m["eaters"] == ["p1", "p2", "p3"] for m in started["scope"]["meals"])
+    assert set(done["plan"]["servings"].values()) == {2.5}
+    assert "peanut_noodles" not in done["plan"]["meals"].values()
+    assert done["status"] == "ordered" and done["authorization"]["max_charge_cents"] <= 6000
+    _, eat = api("GET", f"/api/runs/{run['id']}/meals")
+    assert eat["people"] == {"p1": "Sam", "p2": "Jo", "p3": "Ada"}
+
+    # Back to the demo household.
+    status, view = api("POST", "/api/household", {"reset": True})
+    assert status == 200 and view["saved"] is False and api("GET", "/api/config")[1]["cap_cents"] == 3000
+
+
+# ---- connecting a real store from the app (#32) -----------------------------------------
+
+
+class FakeNotteSession:
+    session_id = "sess-1"
+    seen = 0
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        FakeNotteSession.closed = True
+
+    def execute(self, **step):
+        FakeNotteSession.went_to = step["url"]
+
+    def viewer_cdp(self):
+        FakeNotteSession.viewer_opened = True
+
+    def status(self):
+        return SimpleNamespace(viewer_url="https://viewer.example/sess-1")
+
+    def scrape(self, response_format, instructions):
+        FakeNotteSession.seen += 1
+        return response_format(signed_in=FakeNotteSession.seen >= 2, address_or_zip="94103")
+
+
+class FakeNotteClient:
+    def __init__(self, **kwargs):
+        self.profiles = SimpleNamespace(create=lambda name: SimpleNamespace(profile_id="prof-123"))
+
+    def Session(self, **options):
+        FakeNotteSession.options = options
+        return FakeNotteSession()
+
+
+def test_store_sign_in_from_the_app_saves_only_a_profile_reference(api, tmp_path, monkeypatch):
+    import notte_sdk
+
+    from ui import connect
+
+    monkeypatch.delenv("NOTTE_API_KEY", raising=False)
+    monkeypatch.delenv("NOTTE_PROFILE_ID", raising=False)
+    assert api("GET", "/api/store")[1] | {} == {"state": "idle", "ready": False, "signed_in": False, "store": None,
+                                                "address": None, "connected_at": None}
+    assert api("POST", "/api/store/connect", {})[0] == 409  # no Notte key: says so, opens nothing
+
+    monkeypatch.setenv("NOTTE_API_KEY", "test-key")
+    monkeypatch.setattr(notte_sdk, "NotteClient", FakeNotteClient)
+    monkeypatch.setattr(connect, "POLL_SECONDS", 0.05)
+    monkeypatch.setattr(connect, "SETTLE_SECONDS", 0.05)
+    FakeNotteSession.seen = 0
+    assert api("POST", "/api/store/connect", {"store": "corner shop"})[0] == 400
+    status, link = api("POST", "/api/store/connect", {"store": "instacart-safeway"})
+    assert status == 200 and link["state"] in ("opening", "waiting")
+    deadline = time.monotonic() + 10
+    while api("GET", "/api/store")[1]["state"] != "connected" and time.monotonic() < deadline:
+        time.sleep(0.05)
+    _, link = api("GET", "/api/store")
+    assert (link["state"], link["signed_in"], link["address"], link["store"]) == ("connected", True, "94103", "instacart-safeway")
+    assert FakeNotteSession.viewer_opened and FakeNotteSession.closed
+    assert FakeNotteSession.went_to.startswith("https://www.instacart.com/")
+    assert FakeNotteSession.options["profile"] == {"id": "prof-123", "persist": True}
+    saved = json.loads((tmp_path / "memory" / "store.json").read_text())
+    assert set(saved) == {"profile_id", "store", "address", "at"} and saved["profile_id"] == "prof-123"
+    assert api("GET", "/api/config")[1]["live"]["signed_in"] is True
+
+    _, link = api("POST", "/api/store/disconnect", {})
+    assert link["signed_in"] is False and not (tmp_path / "memory" / "store.json").exists()
+
+
+# ---- add a meal, use what we have (#31 level 2) ------------------------------------------
+
+
+def test_asking_for_a_meal_puts_it_first_in_the_next_plan_but_never_past_a_strict_rule(api):
+    _, found = api("GET", "/api/ideas?q=something+with+lentils&scenario=normal")
+    card = found["match"]
+    assert card["recipe_id"] == "lentil_soup" and card["can_plan"] and card["for"] == ["Sam", "Jo"]
+    assert card["to_buy"] and card["estimate_cents"] > 0 and not card["not_for"]
+    assert api("GET", "/api/ideas?q=tacos+friday&scenario=normal")[1]["match"] is None  # unknown dish: says so
+
+    # The peanut dish is shown honestly and cannot be added: Jo can't have it.
+    _, peanut = api("GET", "/api/ideas?q=peanut+noodles&scenario=normal")
+    assert peanut["match"]["not_for"] == {"Jo": ["peanut"]} and peanut["match"]["can_plan"] is False
+    assert api("POST", "/api/ideas/want", {"scenario": "normal", "recipe_id": "peanut_noodles"})[0] == 409
+    assert api("POST", "/api/ideas/want", {"scenario": "normal", "recipe_id": "moon_cheese"})[0] == 404
+
+    # Without the ask, the normal week has no lentil soup. With it, it does, and it still orders.
+    _, before = api("POST", "/api/runs", {"scenario": "normal"})
+    _, events = play(api, before["id"], APPROVE)
+    assert "lentil_soup" not in events[-1]["data"]["plan"]["meals"].values()
+    assert api("POST", "/api/ideas/want", {"scenario": "normal", "recipe_id": "lentil_soup"})[1]["wants"] == ["lentil_soup"]
+    _, run = api("POST", "/api/runs", {"scenario": "normal"})
+    _, events = play(api, run["id"], APPROVE)
+    assert [w["recipe_id"] for w in events[0]["data"]["wanted"]] == ["lentil_soup"]
+    done = events[-1]["data"]
+    assert done["status"] == "ordered" and "lentil_soup" in done["plan"]["meals"].values()
+    # Served: the ask is not repeated next week.
+    assert api("GET", "/api/ideas?q=lentil&scenario=normal")[1]["wants"] == []
+
+    # Use what we have: every plannable recipe, fewest things to buy first.
+    _, pantry = api("GET", "/api/ideas/pantry?scenario=normal")
+    counts = [len(i["to_buy"]) for i in pantry["ideas"]]
+    assert counts == sorted(counts) and "peanut_noodles" not in [i["recipe_id"] for i in pantry["ideas"]]

@@ -1,32 +1,48 @@
-// Onboarding: set up the household in four steps, then connect the store. Issue #32, level 1.
-//   #/welcome/1..4   who, can't eat, likes, budget and limits
+// Set up and edit the household: who we feed, hard rules, tastes, limits, the store. Issue #32.
+//   #/welcome/1..4   who, can't eat, likes and dislikes, budget and limits
 //   #/welcome/5..6   connect Instacart, and where that stands
-// Level 1 is a walk-through of the demo household: nothing typed here is saved yet, and the
-// last setup screen says so.
+// Every Next saves what was changed (POST /api/household). The next plan uses it.
 import { api, html, esc, money } from '../api.js';
+import { demo, setDemo } from '../demo.js';
 
-export const title = 'Set up';
+export const title = 'Household';
 export const status = '';
-export const tab = 'chat';
+export const tab = 'family';
 
 const STEPS = 4;
 const COLOURS = ['var(--lime)', 'var(--orchid)', 'var(--sky)', 'var(--lilac)'];
-const CANT = [['peanut', 'Peanuts'], ['dairy', 'Dairy'], ['other', 'Other']];
-const words = (list) => list.map((w) => w.replace(/_/g, ' ')).join(', ');
+const KINDS = ['Adult', 'Kid', 'Pet'];
+const CANT = [['peanut', 'Peanuts'], ['dairy', 'Dairy'], ['gluten', 'Gluten'], ['egg', 'Eggs'], ['shellfish', 'Shellfish']];
+const list = (values) => (values || []).map((w) => w.replace(/_/g, ' ')).join(', ');
 
-// What has been typed or tapped during this walk-through. Not saved anywhere.
+// What is being edited. Loaded once from the server, kept while the app is open.
 let draft = null;
+let dirty = false;
 
-function start(config) {
-  draft ??= {
-    people: config.household.people.map((p) => ({
-      id: p.id, name: p.name || p.id.toUpperCase(), kind: 'Adult',
-      cant: (p.strict_restrictions || []).map((r) => (CANT.some(([id]) => id === r) ? r : 'other')),
-      likes: [p.likes?.length ? `Likes ${words(p.likes)}` : '', p.dislikes?.length ? `not keen on ${words(p.dislikes)}` : '',
-              p.nutrition_goals?.length ? `goal: ${words(p.nutrition_goals)}` : ''].filter(Boolean).join(', '),
+function load(data) {
+  draft = {
+    cap: data.cap_cents,
+    people: data.household.people.map((p) => ({
+      ...p, kind: p.is_pet ? 'Pet' : p.kind || 'Adult',
+      cant: [...(p.strict_restrictions || [])],
+      likesText: list(p.likes), dislikesText: list(p.dislikes), goalText: (p.nutrition_goals || []).join(', '),
+    })),
+    extra: { dinner_time: data.household.dinner_time, store_brand_ok: data.household.store_brand_ok },
+  };
+  dirty = false;
+}
+
+function payload() {
+  const body = {
+    cap_cents: draft.cap,
+    people: draft.people.map((p) => ({
+      id: p.id, name: p.name, kind: p.kind, is_pet: p.kind === 'Pet', portions: p.kind === 'Kid' && !p.id ? 0.5 : p.portions ?? 1,
+      strict_restrictions: p.kind === 'Pet' ? [] : p.cant, likes: p.likesText, dislikes: p.dislikesText,
+      nutrition_goals: p.goalText ? [p.goalText] : [], about: p.about, produce: p.produce, weekly_staples: p.weekly_staples || [],
     })),
   };
-  return draft;
+  for (const [key, value] of Object.entries(draft.extra)) if (value != null) body[key] = value;
+  return body;
 }
 
 // A flat character: one shape, two dot eyes, a smile, on a colour block.
@@ -40,7 +56,7 @@ function face(index, pet) {
 
 function frame(view, shell, step, heading, line, body) {
   shell.setStatus(step <= STEPS ? `${step} of ${STEPS}` : 'Connect your store');
-  shell.setBack(step === 1 ? 'settings' : `welcome/${step - 1}`);
+  shell.setBack(step === 1 ? 'family' : `welcome/${step - 1}`);
   shell.setBare(true);
   view.append(html`
     <div class="welcome">
@@ -51,64 +67,100 @@ function frame(view, shell, step, heading, line, body) {
         <p>${esc(line)}</p>
       </div>
       ${body}
+      <div class="notice" id="problem" role="alert" hidden></div>
     </div>`);
   return view.querySelector('.welcome');  // listeners go here, so a redraw drops them
 }
 
-function nav(shell, buttons) {
-  shell.dock.replaceChildren(html`<div class="row cook-nav">${buttons}</div>`);
+// The bottom bar. "Next" saves first if anything changed, and stays put if the save is refused.
+function nav(shell, view, next, label, extra = '') {
+  shell.dock.replaceChildren(html`<div class="row cook-nav">${extra}<button class="button primary grow" id="next">${esc(label)}</button></div>`);
+  shell.dock.querySelector('#next').addEventListener('click', async (event) => {
+    const problem = view.querySelector('#problem');
+    event.target.disabled = true;
+    try {
+      if (dirty) { load(await api.saveHousehold(payload())); }
+      shell.go(next);
+    } catch (error) {
+      event.target.disabled = false;
+      problem.hidden = false;
+      problem.textContent = `Not saved: ${error.message}`;
+      problem.scrollIntoView({ block: 'nearest' });
+    }
+  });
 }
 
 // ---- 1: who ------------------------------------------------------------------------
 
-function who(view, shell, state, redraw) {
-  const root = frame(view, shell, 1, 'Who are we feeding?', 'First names are enough. Pets count.', `
+function who(view, shell, redraw) {
+  const root = frame(view, shell, 1, 'Who are we feeding?', 'First names are enough. Tap the label to switch between adult, kid and pet.', `
     <ul class="eat-list">
-      ${state.people.map((p, i) => `
+      ${draft.people.map((p, i) => `
         <li class="card person-row">
-          ${face(i, p.kind === 'Dog')}
+          ${face(i, p.kind === 'Pet')}
           <label class="visually-hidden" for="name-${i}">Name</label>
-          <input class="field" id="name-${i}" data-name="${i}" type="text" value="${esc(p.name)}" placeholder="${p.kind === 'Dog' ? "Pet's name" : 'First name'}" autocomplete="off">
-          <span class="tag">${esc(p.kind)}</span>
+          <input class="field" id="name-${i}" data-name="${i}" type="text" maxlength="40" value="${esc(p.name || '')}" placeholder="${p.kind === 'Pet' ? "Pet's name" : 'First name'}" autocomplete="off">
+          <button class="chip" data-kind="${i}" aria-label="Kind: ${esc(p.kind)}. Tap to change">${esc(p.kind)}</button>
+          <button class="chip remove" data-remove="${i}" aria-label="Remove ${esc(p.name || 'this one')}" ${draft.people.length === 1 ? 'disabled' : ''}>✕</button>
         </li>`).join('')}
     </ul>
     <div class="row">
       <button class="button dashed grow" data-add="Adult">Add a person</button>
-      <button class="button dashed grow" data-add="Dog">Add a pet</button>
+      <button class="button dashed grow" data-add="Pet">Add a pet</button>
     </div>`);
-  nav(shell, '<a class="button primary grow" href="#/welcome/2">Next</a>');
+  nav(shell, view, 'welcome/2', 'Save and continue');
   root.addEventListener('input', (event) => {
-    if (event.target.dataset.name) state.people[Number(event.target.dataset.name)].name = event.target.value;
+    if (event.target.dataset.name) { draft.people[Number(event.target.dataset.name)].name = event.target.value; dirty = true; }
   });
   root.addEventListener('click', (event) => {
-    const add = event.target.closest('[data-add]');
-    if (!add) return;
-    state.people.push({ id: `new-${state.people.length + 1}`, name: '', kind: add.dataset.add, cant: [], likes: '' });
+    const button = event.target.closest('button');
+    if (!button) return;
+    const data = button.dataset;
+    if (data.add) draft.people.push({ name: '', kind: data.add, cant: [], likesText: '', dislikesText: '', goalText: '' });
+    else if (data.kind) { const p = draft.people[Number(data.kind)]; p.kind = KINDS[(KINDS.indexOf(p.kind) + 1) % KINDS.length]; }
+    else if (data.remove) draft.people.splice(Number(data.remove), 1);
+    else return;
+    dirty = true;
     redraw();
   });
 }
 
 // ---- 2: can't eat ------------------------------------------------------------------
 
-function cant(view, shell, state) {
-  const eaters = state.people.map((p, i) => [p, i]).filter(([p]) => p.kind !== 'Dog');
-  const root = frame(view, shell, 2, "Anything they can't eat?", 'These are hard rules. Sous never buys or cooks around them.', eaters.map(([p, i]) => `
+function cant(view, shell) {
+  const eaters = draft.people.map((p, i) => [p, i]).filter(([p]) => p.kind !== 'Pet');
+  const root = frame(view, shell, 2, "Anything they can't eat?", 'These are hard rules. Sous never plans or buys around them, and feedback can never change them.', eaters.map(([p, i]) => {
+    const other = p.cant.filter((c) => !CANT.some(([id]) => id === c));
+    return `
     <div class="card" data-person="${i}">
       <div class="row">${face(i)}<b>${esc(p.name || 'New person')}</b></div>
       <div class="row wrap">
         <button class="chip" data-cant="none" aria-pressed="${!p.cant.length}">None</button>
         ${CANT.map(([id, text]) => `<button class="chip" data-cant="${id}" aria-pressed="${p.cant.includes(id)}">${text}</button>`).join('')}
       </div>
-    </div>`).join(''));
-  nav(shell, '<a class="button primary grow" href="#/welcome/3">Next</a>');
+      <label class="stack tight small" for="other-${i}">Anything else, separated by commas
+        <input class="field" id="other-${i}" data-other="${i}" type="text" value="${esc(list(other))}" placeholder="Sesame, tree nuts…" autocomplete="off">
+      </label>
+    </div>`; }).join(''));
+  nav(shell, view, 'welcome/3', 'Save and continue');
+  const known = (c) => CANT.some(([id]) => id === c);
+  root.addEventListener('input', (event) => {
+    if (event.target.dataset.other == null) return;
+    const person = draft.people[Number(event.target.dataset.other)];
+    const typed = event.target.value.split(',').map((w) => w.trim().toLowerCase().replace(/\s+/g, '_')).filter(Boolean);
+    person.cant = [...person.cant.filter(known), ...typed];
+    dirty = true;
+    root.querySelector(`[data-person="${event.target.dataset.other}"] [data-cant="none"]`).setAttribute('aria-pressed', String(!person.cant.length));
+  });
   root.addEventListener('click', (event) => {
     const chip = event.target.closest('[data-cant]');
     if (!chip) return;
     const card = chip.closest('[data-person]');
-    const person = state.people[Number(card.dataset.person)];
+    const person = draft.people[Number(card.dataset.person)];
     const value = chip.dataset.cant;
-    if (value === 'none') person.cant = [];
+    if (value === 'none') { person.cant = []; card.querySelector('[data-other]').value = ''; }
     else person.cant = person.cant.includes(value) ? person.cant.filter((c) => c !== value) : [...person.cant, value];
+    dirty = true;
     for (const c of card.querySelectorAll('[data-cant]')) {
       c.setAttribute('aria-pressed', String(c.dataset.cant === 'none' ? !person.cant.length : person.cant.includes(c.dataset.cant)));
     }
@@ -117,40 +169,56 @@ function cant(view, shell, state) {
 
 // ---- 3: likes ----------------------------------------------------------------------
 
-function likes(view, shell, state) {
-  const root = frame(view, shell, 3, 'Likes, dislikes, goals', 'In their own words. Skip it if you like: Sous learns from what gets eaten.', state.people.map((p, i) => `
+function likes(view, shell) {
+  const root = frame(view, shell, 3, 'Likes, dislikes, goals', 'A few words each, separated by commas. Sous ranks meals by these and keeps learning from ratings.', draft.people.map((p, i) => {
+    const pet = p.kind === 'Pet';
+    const field = (key, label, placeholder) => `
+      <label class="stack tight small" for="${key}-${i}">${label}
+        <input class="field" id="${key}-${i}" data-field="${key}" data-index="${i}" type="text" value="${esc(p[key] || '')}" placeholder="${placeholder}" autocomplete="off">
+      </label>`;
+    return `
     <div class="card">
-      <label class="row" for="likes-${i}">${face(i, p.kind === 'Dog')}<b>${esc(p.name || (p.kind === 'Dog' ? 'New pet' : 'New person'))}</b></label>
-      <input class="field" id="likes-${i}" data-likes="${i}" type="text" value="${esc(p.likes)}" placeholder="${p.kind === 'Dog' ? 'Brand, size of bag…' : 'Loves pasta, off fish for now, more protein…'}" autocomplete="off">
-    </div>`).join(''));
-  nav(shell, '<a class="button" href="#/welcome/4">Skip</a><a class="button primary grow" href="#/welcome/4">Next</a>');
+      <div class="row">${face(i, pet)}<b>${esc(p.name || (pet ? 'New pet' : 'New person'))}</b></div>
+      ${pet ? field('goalText', 'Food and notes', 'Brand, size of bag…')
+        : field('likesText', 'Likes', 'Rice, chicken, vegetarian…') + field('dislikesText', "Won't eat", 'Fish, mushrooms…') + field('goalText', 'Goal', 'More protein, more veg…')}
+    </div>`; }).join(''));
+  nav(shell, view, 'welcome/4', 'Save and continue');
   root.addEventListener('input', (event) => {
-    if (event.target.dataset.likes) state.people[Number(event.target.dataset.likes)].likes = event.target.value;
+    const { field, index } = event.target.dataset;
+    if (field) { draft.people[Number(index)][field] = event.target.value; dirty = true; }
   });
 }
 
 // ---- 4: budget and limits -----------------------------------------------------------
 
 function limits(view, shell, config) {
-  const store = config.live.stores[0]?.replace(/-/g, ' ').replace(/\binstacart (\w+)/, (_, s) => `${s[0].toUpperCase()}${s.slice(1)} on Instacart`) || 'Demo store';
-  frame(view, shell, 4, 'Budget and limits', 'Sous stops at the cap. It never raises it for you.', `
+  const live = config.live.stores;
+  const root = frame(view, shell, 4, 'Budget and limits', 'Sous stops at the cap. It can never raise it.', `
     <div class="card lime">
-      <div class="setting"><span><b>Hard cap per order</b><span class="small">Items, fees, tax and tip, all in</span></span><b>${money(config.cap_cents)}</b></div>
+      <label class="setting" for="cap"><span><b>Hard cap per order</b><span class="small">Items, fees, tax and tip, all in</span></span>
+        <span class="row">$<input class="field cap" id="cap" type="number" inputmode="decimal" min="5" max="1000" step="1" value="${esc((draft.cap / 100).toFixed(draft.cap % 100 ? 2 : 0))}"></span>
+      </label>
       <div class="setting"><span><b>Ask me before every order</b><span class="small">This can't be turned off</span></span><b>Always</b></div>
     </div>
     <div class="card">
-      <span class="label">Where</span>
-      <div class="setting"><span><b>${esc(store)}</b><span class="small">Delivery</span></span></div>
+      <label class="stack tight" for="where"><span class="label">Where Sous shops</span>
+        <select id="where" class="select">
+          <option value="fixture" ${demo.store === 'fixture' ? 'selected' : ''}>Demo store (no real order)</option>
+          ${config.mode === 'vercel' ? '' : `<option value="compare" ${demo.store === 'compare' ? 'selected' : ''}>Two demo stores, cheapest all-in</option>`}
+          ${live.map((s) => `<option value="${esc(s)}" ${s === demo.store ? 'selected' : ''} ${config.live.ready ? '' : 'disabled'}>${esc(s.replace(/-/g, ' '))}, a real order${config.live.ready ? '' : ' (needs a Notte key)'}</option>`).join('')}
+        </select>
+      </label>
     </div>
     <div class="card">
       <span class="label">What's in the pantry?</span>
-      <div class="row wrap">
-        <button class="chip" aria-pressed="true">Skip, ask me when it matters</button>
-      </div>
-      <p class="small">Sous asks only when a plan depends on something it isn't sure you have.</p>
-    </div>
-    <div class="notice">This walk-through shows the demo household. What you change here isn't saved yet.</div>`);
-  nav(shell, '<a class="button primary grow" href="#/welcome/5">Next: connect Instacart</a>');
+      <p class="small">Nothing to fill in. Sous asks only when a plan depends on something it isn't sure you have, and remembers the answer.</p>
+    </div>`);
+  nav(shell, view, 'welcome/5', 'Save. Next: connect Instacart');
+  root.querySelector('#cap').addEventListener('input', (event) => {
+    draft.cap = Math.round(Number(event.target.value) * 100) || 0;
+    dirty = true;
+  });
+  root.querySelector('#where').addEventListener('change', (event) => setDemo({ store: event.target.value }));
 }
 
 // ---- 5 and 6: connect the store ------------------------------------------------------
@@ -173,43 +241,90 @@ function connect(view, shell) {
         <li class="no">${cross}<span>Spend past the cap</span></li>
       </ul>
     </div>`);
-  nav(shell, '<a class="button" href="#/chat">Not now</a><a class="button primary grow" href="#/welcome/6">Sign in to Instacart</a>');
+  shell.dock.replaceChildren(html`<div class="row cook-nav"><a class="button" href="#/chat">Not now</a><a class="button primary grow" href="#/welcome/6">Sign in to Instacart</a></div>`);
 }
 
-function connected(view, shell, config) {
-  if (config.live.signed_in) {
-    frame(view, shell, 6, "You're connected", 'A store account is signed in on this computer.', `
-      <div class="card lime">
-        <span class="label">You stay in control</span>
-        <p>Sous shows you the final cart and total every time. Nothing is ordered until you approve it, and never past ${money(config.cap_cents)}.</p>
-      </div>
-      <div class="notice">Before the first real order, check the account has a delivery address and a payment card. Sous stops at the last page if either is missing.</div>`);
-  } else {
-    frame(view, shell, 6, 'Not connected yet', "Signing in happens on the computer that runs Sous, in a browser window it opens for you.", `
-      <div class="card">
-        <span class="label">To connect</span>
-        <p>Run this, then sign in to Instacart in the window that opens:</p>
-        <code class="command">uv run main.py login</code>
-        <p class="small">Signing in from this screen comes later. Until then Sous plans meals and shops the demo store.</p>
-      </div>`);
+// Where the connection stands, and the button that starts the real sign-in (ui/connect.py).
+function connected(view, shell, config, redraw) {
+  const store = config.live.stores.find((s) => s.includes('instacart')) || config.live.stores[0];
+  const done = '<div class="row cook-nav"><a class="button primary grow" href="#/chat">Plan my first week</a></div>';
+  if (config.mode === 'vercel') {
+    frame(view, shell, 6, 'Demo store only', 'This hosted version never opens a real store.', `
+      <div class="card"><p>To shop at your own Instacart, run Sous on your computer. Everything else here works the same.</p></div>`);
+    shell.dock.replaceChildren(html`${done}`);
+    return null;
   }
-  nav(shell, '<a class="button primary grow" href="#/chat">Plan my first week</a>');
+  let stopped = false;
+  let timer = null;
+  const show = (link) => {
+    if (stopped) return;
+    view.replaceChildren();
+    const state = link.state;
+    if (state === 'opening' || state === 'waiting' || state === 'finishing') {
+      frame(view, shell, 6, state === 'finishing' ? 'Signed in. Finishing up' : 'Sign in to Instacart', 'A browser window has opened on this computer.', `
+        <ol class="card numbered">
+          <li><b>Sign in</b><span class="small">In that window. Sous can't see what you type.</span></li>
+          <li><b>Set your delivery address</b></li>
+          <li><b>Add a payment card</b><span class="small">A virtual card with a limit near ${money(config.cap_cents)} is the safest.</span></li>
+        </ol>
+        ${link.viewer_url ? `<a class="button" href="${esc(link.viewer_url)}" target="_blank" rel="noopener">Open the window again</a>` : ''}
+        <div class="notice">${state === 'opening' ? 'Opening the browser…' : state === 'finishing' ? `Saw your account${link.address ? ` (${esc(link.address)})` : ''}. Closing the window in a few seconds.` : 'Waiting for you to sign in. This checks every 15 seconds, for up to 12 minutes.'}</div>`);
+      shell.dock.replaceChildren(html`<div class="row cook-nav"><button class="button grow" id="cancel">Cancel</button></div>`);
+      shell.dock.querySelector('#cancel').addEventListener('click', () => api.cancelStore().then(show));
+      timer = setTimeout(() => api.store().then(show).catch(() => {}), 3000);
+    } else if (link.signed_in) {
+      if (store && link.state === 'connected') setDemo({ store });
+      frame(view, shell, 6, "You're connected", `${(link.store || store || 'The store').replace(/-/g, ' ')} is signed in on this computer.`, `
+        <ul class="card can">
+          <li><svg class="mark" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg><span>Signed in${link.connected_at ? ` on ${esc(new Date(link.connected_at).toLocaleDateString())}` : ''}</span></li>
+          ${link.address ? `<li><svg class="mark" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg><span>Delivering to ${esc(link.address)}</span></li>` : ''}
+        </ul>
+        <div class="card lime">
+          <span class="label">You stay in control</span>
+          <p>Sous shows you the final cart and total every time. Nothing is ordered until you approve it, and never past ${money(config.cap_cents)}.</p>
+        </div>
+        <div class="notice">${demo.store === store ? 'Sous will shop here for real from the next plan.' : 'Sous is still set to the demo store. Change "Where Sous shops" on the previous screen to shop here.'}
+          If the account has no payment card, Sous stops at the last page and tells you.</div>
+        ${link.connected_at ? '<button class="button" id="disconnect">Disconnect this account</button>' : ''}`);
+      view.querySelector('#disconnect')?.addEventListener('click', () => api.disconnectStore().then(() => { setDemo({ store: 'fixture' }); return api.store(); }).then(show));
+      shell.dock.replaceChildren(html`${done}`);
+    } else {
+      frame(view, shell, 6, 'Not connected yet', link.ready
+        ? 'Sous opens Instacart in a secure browser window. You sign in there yourself.'
+        : 'Connecting a real store needs a Notte key on the computer running Sous.', `
+        ${link.state === 'failed' ? `<div class="notice"><b>That didn't work.</b> ${esc(link.error || '')}</div>` : ''}
+        ${link.ready ? `<button class="button primary" id="open">Open the sign-in window</button>` : `
+        <div class="card">
+          <span class="label">To turn this on</span>
+          <p>Add <code>NOTTE_API_KEY</code> to the <code>.env</code> file next to Sous and start it again.</p>
+        </div>`}
+        <p class="small">Until then Sous plans meals and shops the demo store. Nothing real is ordered.</p>`);
+      view.querySelector('#open')?.addEventListener('click', (event) => {
+        event.target.disabled = true;
+        api.connectStore(store).then(show).catch((error) => show({ ...link, state: 'failed', error: error.message }));
+      });
+      shell.dock.replaceChildren(html`${done}`);
+    }
+  };
+  api.store().then(show).catch((error) => show({ state: 'failed', error: error.message, ready: config.live.ready, signed_in: config.live.signed_in }));
+  return () => { stopped = true; clearTimeout(timer); };
 }
 
 export function render(view, shell) {
   const step = Math.min(Math.max(Number(location.hash.split('/')[2]) || 1, 1), 6);
   let left = false;
-  api.config().then((config) => {
+  let stop = null;
+  Promise.all([api.config(), draft ? null : api.household(demo.scenario)]).then(([config, data]) => {
     if (left) return;
-    const state = start(config);
+    if (data) load(data);
     const draw = () => {
       view.replaceChildren();
-      if (step === 1) who(view, shell, state, draw);
-      else if (step === 2) cant(view, shell, state);
-      else if (step === 3) likes(view, shell, state);
+      if (step === 1) who(view, shell, draw);
+      else if (step === 2) cant(view, shell);
+      else if (step === 3) likes(view, shell);
       else if (step === 4) limits(view, shell, config);
       else if (step === 5) connect(view, shell);
-      else connected(view, shell, config);
+      else stop = connected(view, shell, config, draw);
     };
     draw();
   }).catch((error) => {
@@ -217,5 +332,5 @@ export function render(view, shell) {
     shell.setStatus('Offline');
     view.append(html`<div class="empty"><div class="notice">Can't reach the agent: ${esc(error.message)}</div></div>`);
   });
-  return () => { left = true; };
+  return () => { left = true; if (stop) stop(); if (!dirty) draft = null; };  // unsaved edits survive moving between steps
 }

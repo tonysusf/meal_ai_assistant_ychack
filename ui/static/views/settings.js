@@ -14,9 +14,9 @@ function limits(config) {
   return html`
     <section class="card lime" aria-label="Budget and limits">
       <h2 class="display">Budget and limits</h2>
-      <div class="setting"><span><b>Hard cap per order</b><span class="small">Checked in code. The agent can't raise it.</span></span><b>${money(config.cap_cents)}</b></div>
+      <div class="setting"><span><b>Hard cap per order</b><span class="small">Checked in code. The agent can't raise it.</span></span><a class="chip" href="#/welcome/4">${money(config.cap_cents)} · Change</a></div>
       <div class="setting"><span><b>Ask me before every order</b><span class="small">Nothing is bought without a tap</span></span><b>Always</b></div>
-      <div class="setting"><span><b>Household</b><span class="small">Who we feed, what they can't eat, limits, store</span></span><a class="chip" href="#/welcome/1">Set up</a></div>
+      <div class="setting"><span><b>Household</b><span class="small">Who we feed, what they can't eat, limits, store</span></span><a class="chip" href="#/welcome/1">Edit</a></div>
       <div class="setting"><span><b>Runs on</b><span class="small">Where the agent does its work</span></span><b>${config.mode === 'vercel' ? 'Vercel demo' : config.mode === 'local' ? 'This computer' : 'A smol machine'}</b></div>
     </section>`;
 }

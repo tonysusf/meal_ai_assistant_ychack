@@ -27,7 +27,7 @@ from pathlib import Path
 from meal_agent import agent, evals, planner
 from meal_agent.agent import RunResult, run_week
 from meal_agent.events import Mailbox, WaitTimeout
-from meal_agent.models import PantryItem
+from meal_agent.models import Household, MealSlot, PantryItem
 from meal_agent.compare import BestPrice
 from meal_agent.pantry import Ledger
 from meal_agent.store import FixtureStore, Product
@@ -111,6 +111,15 @@ def _live(store_name: str, restrictions: set[str], go, box: Mailbox) -> RunResul
     return result.model_copy(update={"status": "ordered", "order": order})
 
 
+def at_home(saved: dict, household, scope):
+    """The saved household and cap laid over the fixture's week: same meals, these eaters."""
+    home = Household.model_validate({"id": saved["household"]["id"],
+                                     "people": [p for p in saved["household"]["people"] if not p.get("is_pet")]})
+    eaters = [p.id for p in home.people]
+    meals = [MealSlot(id=m.id, kind=m.kind, eaters=eaters) for m in scope.meals]
+    return home, scope.model_copy(update={"meals": meals, "cap_cents": saved["cap_cents"]})
+
+
 def second_store() -> FixtureStore:
     """A second demo store: lower shelf prices, a higher fee."""
     catalog = evals.load("catalog_second.json")
@@ -148,6 +157,8 @@ def run(args: dict, out: Path) -> list[str]:
 
 def _run(args: dict, out: Path, box: Mailbox) -> None:
     household, recipes, scope, spec = evals.setup()
+    if args.get("home"):  # the household set up in the app (#32): its people, rules and cap
+        household, scope = at_home(args["home"], household, scope)
     sc = scenario(spec, args.get("scenario", "memory_demo"))
     live = args.get("store", "fixture") == "live"
 

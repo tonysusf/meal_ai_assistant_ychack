@@ -14,6 +14,11 @@
     GET  /api/ideas?q=<phrase>       the recipe a phrase matches, as a meal card
     GET  /api/ideas/pantry           recipes ranked by how little they need bought
     POST /api/ideas/want             ask for a recipe in the next plan  {scenario, recipe_id}
+    GET  /api/household              the household the app plans for (saved, else the demo fixture) and the cap
+    POST /api/household              save it  {people: [...], cap_cents}  or  {reset: true}
+    GET  /api/store                  the real store account: idle | opening | waiting | connected | failed
+    POST /api/store/connect          open the store's sign-in in a live browser view on this computer
+    POST /api/store/cancel, /api/store/disconnect
     GET  /api/receipts               receipts for confirmed orders, total spent, time-saved estimate
     GET  /api/evals                  latest eval results.json, if any
 
@@ -52,7 +57,7 @@ def ideas_api(runs: Runs, method: str, parts: list[str], query: dict, read_json)
     from meal_agent import evals, interactive
     from ui import ideas
 
-    household, recipes, scope, spec = evals.setup()
+    household, recipes, scope, spec = runs.home.setup()
     body = read_json() if method == "POST" else {}
     scenario_id = (body.get("scenario") if method == "POST" else query.get("scenario", ["memory_demo"])[0]) or "memory_demo"
     try:
@@ -85,27 +90,57 @@ def dispatch(runs: Runs, output: Path, method: str, parts: list[str], query: dic
     def response(payload, status=200):
         return payload, status
 
-    if method == "GET" and parts == ["household"]:
-        from meal_agent import evals, interactive
+    if parts[:1] == ["store"]:
+        from ui.connect import ConnectError
 
+        if runs.hosted:
+            raise BridgeError("connecting a real store is off in the hosted demo; run Sous on your computer", 403)
+        try:
+            if method == "GET" and parts == ["store"]:
+                return response(runs.link.view())
+            if method == "POST" and parts == ["store", "connect"]:
+                from meal_agent import interactive
+
+                return response(runs.link.start(read_json().get("store") or interactive.LIVE_STORE))
+            if method == "POST" and parts == ["store", "cancel"]:
+                read_json()
+                return response(runs.link.cancel())
+            if method == "POST" and parts == ["store", "disconnect"]:
+                read_json()
+                return response(runs.link.disconnect())
+        except ConnectError as exc:
+            raise BridgeError(str(exc), exc.status) from None
+        raise BridgeError("not found", 404)
+    if parts == ["household"]:
+        from meal_agent import interactive
+        from ui.household import HouseholdError
+
+        if method == "POST":
+            body = read_json()
+            if body.get("reset") is True:
+                runs.home.reset()
+            else:
+                try:
+                    runs.home.save(body)
+                except HouseholdError as exc:
+                    raise BridgeError(str(exc)) from None
         scenario = query.get("scenario", ["memory_demo"])[0]
         if scenario not in {s["id"] for s in interactive.scenarios()}:
             raise BridgeError("unknown scenario")
-        household = evals.load("household.json")  # includes display-only fields
-        _, _, scope, _ = evals.setup()
+        view = runs.home.view()
         history = runs.kitchen.log(scenario)
         labels = {"loved": "Loved", "liked": "Liked", "okay": "Okay", "skip": "Skip"}
-        for person in household["people"]:
+        for person in view["household"]["people"]:
             person["learned"] = [
                 {"date": meal["at"][:10], "text": f"{meal['recipe']} — {labels[rating]}"}
                 for meal in reversed(history)
                 if (rating := meal["ratings"].get(person["id"])) in labels
             ][:5]
-        return response({"household": household, "cap_cents": scope.cap_cents})
+        return response(view)
     if method == "GET" and parts == ["config"]:
         from meal_agent import evals, interactive
 
-        household, _, scope, _ = evals.setup()
+        household, _, scope, _ = runs.home.setup()
         return response({
             "household": household.model_dump(),  # who the demo plans for (onboarding, #32)
             "mode": "vercel" if runs.hosted else ("local" if runs.local else "smol cloud"),
@@ -149,7 +184,7 @@ def dispatch(runs: Runs, output: Path, method: str, parts: list[str], query: dic
         if len(parts) >= 3 and parts[2] == "meals":
             from meal_agent import evals
 
-            household, recipes, scope, _ = evals.setup()
+            household, recipes, scope, _ = runs.home.setup()
             try:
                 if method == "GET" and len(parts) == 3:
                     return response(runs.kitchen.meals(run, household, scope, recipes))

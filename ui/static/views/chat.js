@@ -99,7 +99,7 @@ function starter(view, shell, redraw) {
   shell.dock.replaceChildren(html`
     <form class="composer" id="composer">
       <label class="visually-hidden" for="message">Message Sous</label>
-      <input id="message" class="field" type="text" autocomplete="off" placeholder="Tacos on Friday…">
+      <input id="message" class="field" type="text" autocomplete="off" placeholder="A dish or an ingredient…">
       <button class="send" aria-label="Send"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
     </form>`);
   const notice = view.querySelector('#bridge');
