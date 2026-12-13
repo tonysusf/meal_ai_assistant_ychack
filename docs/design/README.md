@@ -49,6 +49,10 @@ the app (Figtree 800 for headings, DM Sans for body).
   virtual-card line need backend support that doesn't exist yet. Level 2.
 - **Steps and the contingency card** (#18) are in the app but not in the pictures.
 - **Family** shows Sam and Jo from the demo fixture. Pet rows appear only for people marked `is_pet`. Empty sections are omitted. Chat opens without editing the household.
+- **Onboarding is a walk-through of the demo household** (`#/welcome/1` to `6`, from Settings).
+  Nothing typed there is saved yet, and screen 4 says so. Weekly budget, the slider and the
+  delivery window are left out because nothing reads them. "Sign in to Instacart" shows the
+  real state: connected if a store profile exists, otherwise the `login` command to run.
 - **Eat shows the meals of the last order, not a day.** The plan has meal slots but no days,
   and the demo week is two dinners, so there is no day strip, and no breakfast, snack or
   pet rows yet. Each meal has one button, **Cook**; rating happens at the end of cooking.
