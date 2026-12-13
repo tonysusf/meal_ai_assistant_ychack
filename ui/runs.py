@@ -287,6 +287,8 @@ class Run:
 class Runs:
     """All runs started from this UI server, and the pantry memory carried between them."""
 
+    hosted = False
+
     def __init__(self, output: Path, local: bool, transport=None):
         self.output = output
         self.local = local
@@ -300,7 +302,7 @@ class Runs:
     def _memory_file(self, scenario: str) -> Path:
         return self.memory / f"pantry_{scenario}.jsonl"
 
-    def start(self, body: dict) -> Run:
+    def run_args(self, body: dict) -> dict:
         from meal_agent import interactive
 
         known = {s["id"] for s in interactive.scenarios()}
@@ -332,6 +334,10 @@ class Runs:
             if skips:
                 args["skip_recipes"] = skips
 
+        return args
+
+    def start(self, body: dict) -> Run:
+        args = self.run_args(body)
         with self.lock:
             if any(r.state in ("starting", "running") for r in self.runs.values()):
                 raise BridgeError("a run is already in progress; finish or cancel it first", 409)

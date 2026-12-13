@@ -209,3 +209,15 @@ machine is deleted, even on failure; a 15-minute TTL bounds interrupted runs.
 - At most two automatic repairs per conflict, then the user chooses.
 - An order counts as complete only with a confirmed order ID.
 - Traces use synthetic IDs and exclude payment details and personal profile data.
+
+### Vercel phone demo
+
+Use the **Python** preset and repository root with default build settings.
+The WSGI entrypoint is `app:app` in `pyproject.toml`. No API keys are required.
+The local CLI and smol launch commands still use `main.py`.
+
+The hosted app runs the fixture store only. It never starts a browser or
+places real orders. Each request reconstructs the demo in temporary storage
+from a browser session cookie containing demo choices, ratings and feedback.
+Use sample data only. The cookie is limited to 40 actions or 3.7 KB encoded.
+**Settings → Forget** clears hosted history. Use the local server for live shopping.
