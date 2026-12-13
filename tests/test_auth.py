@@ -134,7 +134,10 @@ def test_session_tamper_and_expiry(browser, configured, monkeypatch):
 
 def test_no_secret_keeps_guest_access(browser, monkeypatch):
     monkeypatch.delenv("SESSION_SECRET")
-    assert browser("auth/me") == {"user": None, "client_id": None, "email_enabled": False, "nonce": None}
+    info = browser("auth/me")
+    if auth.GUEST in browser.cookies:
+        assert info.pop("guest_account") == browser("auth/me")["guest_account"]
+    assert info == {"user": None, "client_id": None, "email_enabled": False, "nonce": None}
     browser("auth/google", {}, status=503)
     assert browser("household")["household"]["people"]
 

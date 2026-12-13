@@ -35,7 +35,7 @@ function changeSession() {
 
 export async function initAuth() {
   identity = await api.me();
-  setAccount(identity.user?.account || 'guest');
+  setAccount(identity.user?.account || identity.guest_account || 'guest');
   if (!identity.nonce || identity.user) return false;
   try { return !sessionStorage.getItem(guestKey); } catch { return true; }
 }

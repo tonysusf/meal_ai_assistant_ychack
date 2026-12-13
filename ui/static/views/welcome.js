@@ -264,20 +264,20 @@ function connected(view, shell, config, redraw) {
     view.replaceChildren();
     const state = link.state;
     if (state === 'opening' || state === 'waiting' || state === 'finishing') {
-      frame(view, shell, 6, state === 'finishing' ? 'Signed in. Finishing up' : 'Sign in to Instacart', 'A browser window has opened on this computer.', `
+      frame(view, shell, 6, state === 'finishing' ? 'Signed in. Finishing up' : 'Sign in to Instacart', 'Use your private Notte browser to connect your store.', `
         <ol class="card numbered">
           <li><b>Sign in</b><span class="small">In that window. Sous can't see what you type.</span></li>
           <li><b>Set your delivery address</b></li>
           <li><b>Add a payment card</b><span class="small">A virtual card with a limit near ${money(config.cap_cents)} is the safest.</span></li>
         </ol>
-        ${link.viewer_url ? `<a class="button" href="${esc(link.viewer_url)}" target="_blank" rel="noopener">Open the window again</a>` : ''}
+        ${link.viewer_url ? `<a class="button" href="${esc(link.viewer_url)}" target="_blank" rel="noopener noreferrer">Open my private browser</a>` : ''}
         <div class="notice">${state === 'opening' ? 'Opening the browser…' : state === 'finishing' ? `Saw your account${link.address ? ` (${esc(link.address)})` : ''}. Closing the window in a few seconds.` : 'Waiting for you to sign in. This checks every 15 seconds, for up to 12 minutes.'}</div>`);
       shell.dock.replaceChildren(html`<div class="row cook-nav"><button class="button grow" id="cancel">Cancel</button></div>`);
       shell.dock.querySelector('#cancel').addEventListener('click', () => api.cancelStore().then(show));
       timer = setTimeout(() => api.store().then(show).catch(() => {}), 3000);
     } else if (link.signed_in) {
       if (store && link.state === 'connected') setDemo({ store });
-      frame(view, shell, 6, "You're connected", `${(link.store || store || 'The store').replace(/-/g, ' ')} is signed in on this computer.`, `
+      frame(view, shell, 6, "You're connected", `${(link.store || store || 'The store').replace(/-/g, ' ')} is connected to your Sous session.`, `
         <ul class="card can">
           <li><svg class="mark" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg><span>Signed in${link.connected_at ? ` on ${esc(new Date(link.connected_at).toLocaleDateString())}` : ''}</span></li>
           ${link.address ? `<li><svg class="mark" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg><span>Delivering to ${esc(link.address)}</span></li>` : ''}
@@ -296,7 +296,7 @@ function connected(view, shell, config, redraw) {
         ? 'Sous opens Instacart in a secure browser window. You sign in there yourself.'
         : 'Connecting a real store needs a Notte key on the computer running Sous.', `
         ${link.state === 'failed' ? `<div class="notice"><b>That didn't work.</b> ${esc(link.error || '')}</div>` : ''}
-        ${link.ready ? `<button class="button primary" id="open">Open the sign-in window</button>` : `
+        ${link.ready ? `<button class="button primary" id="open">Start private sign-in</button>` : `
         <div class="card">
           <span class="label">To turn this on</span>
           <p>Add <code>NOTTE_API_KEY</code> to the <code>.env</code> file next to Sous and start it again.</p>
