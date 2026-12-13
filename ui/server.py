@@ -122,8 +122,9 @@ def make_handler(runs: Runs, output: Path):
             if method == "GET" and parts == ["config"]:
                 from meal_agent import evals, interactive
 
-                _, _, scope, _ = evals.setup()
+                household, _, scope, _ = evals.setup()
                 return self.send_json({
+                    "household": household.model_dump(),  # who the demo plans for (onboarding, #32)
                     "mode": "local" if runs.local else "smol cloud",
                     "scenarios": interactive.scenarios(), "cap_cents": scope.cap_cents,
                     # Live shopping: which stores, whether Notte is set up, and whether a

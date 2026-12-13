@@ -185,6 +185,9 @@ def test_full_run_through_the_api_then_memory_stops_the_question(api):
     assert status == 200 and config["mode"] == "local"
     assert config["traceroot_url"] is None  # tracing is off without a key; the UI says so
     assert "memory_demo" in [s["id"] for s in config["scenarios"]]
+    # Onboarding (#32) walks through the same household the runs plan for.
+    assert [p["id"] for p in config["household"]["people"]] == ["p1", "p2"]
+    assert config["household"]["people"][1]["strict_restrictions"] == ["peanut"]
 
     status, run = api("POST", "/api/runs", {"scenario": "memory_demo"})
     assert status == 201
@@ -502,8 +505,10 @@ def test_cooking_a_meal_is_recorded_once_and_a_skip_changes_the_next_plan(api, t
     assert api("POST", f"/api/runs/{run['id']}/meals/dinner-1/cooked", {"ratings": {"p1": "skip", "p2": "liked"}})[0] == 200
     _, run3 = api("POST", "/api/runs", {"scenario": "memory_demo"})
     _, events3 = play(api, run3["id"], APPROVE)
-    assert [(x["recipe_id"], x["reason"]) for x in events3[0]["data"]["last_choice"]] == [
-        ("chicken_rice_bowl", "P1 said skip last time")]
+    (last,) = events3[0]["data"]["last_choice"]
+    # Named as the Eat tab names them: P1 until the household has names (#21).
+    who = api("GET", f"/api/runs/{run['id']}/meals")[1]["people"]["p1"]
+    assert (last["recipe_id"], last["reason"]) == ("chicken_rice_bowl", f"{who} said skip last time")
     done = events3[-1]["data"]
     assert done["status"] == "ordered" and "chicken_rice_bowl" not in done["plan"]["meals"].values()
 

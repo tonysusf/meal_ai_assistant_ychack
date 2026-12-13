@@ -252,3 +252,23 @@ code { font-size: 13px; background: var(--ground); padding: 2px 6px; border-radi
 .cook-nav { padding: 8px 16px; background: var(--ground); }
 .chip.quiet { border-style: dashed; font-weight: 500; }
 .remember { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 2px; }
+
+/* Onboarding and connect (#32) */
+.welcome { display: flex; flex-direction: column; gap: 14px; }
+.face { width: 44px; height: 44px; flex-shrink: 0; border-radius: 12px; display: grid; place-items: center; }
+.face svg { width: 34px; height: 34px; fill: var(--ink); }
+.face .eye { fill: #FFFFFF; }
+.face .mouth { fill: none; stroke: #FFFFFF; stroke-width: 2; stroke-linecap: round; }
+.person-row { flex-direction: row; align-items: center; }
+.person-row .field { flex: 1; min-width: 0; }
+.person-row .tag { align-self: center; background: var(--ground); }
+.button.dashed { border-style: dashed; font-size: 15px; }
+.numbered { margin: 0; padding-left: 36px; gap: 12px; }
+.numbered li { padding-left: 4px; }
+.numbered li::marker { font-weight: 800; }
+.numbered li span { display: block; }
+.can { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.can li { display: flex; align-items: center; gap: 10px; }
+.mark { width: 24px; height: 24px; flex-shrink: 0; padding: 4px; border-radius: 6px; background: var(--lime); fill: none; stroke: var(--ink); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+.can .no .mark { background: var(--lilac); }
+.command { display: block; padding: 10px 12px; border-radius: 8px; background: var(--ground); font: 600 14px/1.3 ui-monospace, Menlo, monospace; overflow-x: auto; }

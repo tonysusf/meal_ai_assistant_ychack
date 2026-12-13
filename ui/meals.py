@@ -53,6 +53,11 @@ def steps_for(recipe: Recipe, amounts: dict[str, str]) -> list[dict]:
     return [{"title": s["title"], "text": fill(s["text"]), "minutes": s.get("minutes")} for s in written]
 
 
+def names_of(household: Household) -> dict[str, str]:
+    """What to call each person: their name once the household has names (#21), else P1, P2."""
+    return {p.id: getattr(p, "name", None) or p.id.upper() for p in household.people}
+
+
 class Kitchen:
     def __init__(self, memory: Path):
         self.memory = memory
@@ -71,7 +76,7 @@ class Kitchen:
     def meals(self, run, household: Household, scope: WeekScope, recipes: list[Recipe]) -> dict:
         done = (run.finished_event() or {}).get("data", {})
         plan = done.get("plan")
-        people = {p.id: getattr(p, "name", None) or p.id.upper() for p in household.people}
+        people = names_of(household)
         if not plan:
             return {"run": run.id, "ordered": False, "people": people, "meals": []}
         by_id = {r.id: r for r in recipes}
@@ -139,7 +144,7 @@ class Kitchen:
 
     # -- what the next plan reads ------------------------------------------------
 
-    def skips(self, scenario: str) -> dict[str, str]:
+    def skips(self, scenario: str, names: dict[str, str] | None = None) -> dict[str, str]:
         """Recipes to rank last next time: the latest rating of each, if anyone said skip."""
         latest: dict[str, dict] = {}
         for record in self.log(scenario):
@@ -148,7 +153,7 @@ class Kitchen:
         for recipe_id, record in latest.items():
             who = [p for p, r in record["ratings"].items() if r == "skip"]
             if who:
-                out[recipe_id] = f"{' and '.join(p.upper() for p in who)} said skip last time"
+                out[recipe_id] = f"{' and '.join((names or {}).get(p, p.upper()) for p in who)} said skip last time"
         return out
 
     def forget(self) -> None:
