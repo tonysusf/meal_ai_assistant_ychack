@@ -164,6 +164,7 @@ class Run:
         self.replies: list[dict] = []
         self.lock = threading.Lock()
         self.deadline = time.monotonic() + RUN_SECONDS
+        self.ended = False  # the worker reported "finished"; the run is being wrapped up
 
     # -- driven by the run's own thread -------------------------------------
 
@@ -173,14 +174,14 @@ class Run:
             with self.lock:
                 if self.state == "starting":
                     self.state = "running"
-            while self.state == "running":
+            while self.state == "running" and not self.ended:
                 self._collect()
-                if self.state != "running":
+                if self.state != "running" or self.ended:
                     break
                 died = self.transport.exited()
                 if died:
                     self._collect()  # events written just before it died
-                    if self.state == "running":
+                    if self.state == "running" and not self.ended:
                         self._end("failed", died)
                 elif time.monotonic() > self.deadline:
                     self._end("failed", f"no result after {RUN_SECONDS} seconds")
@@ -189,9 +190,17 @@ class Run:
         except Exception as exc:
             self._end("failed", f"{type(exc).__name__}: {exc}")
         finally:
-            self.transport.close()
-            if self.finished_event() is not None:
-                self.on_finish(self)
+            # Wrap up before the run reports "finished": results home, machine deleted,
+            # pantry memory saved. Otherwise the next run could start without the memory.
+            try:
+                self.transport.close()
+                if self.finished_event() is not None:
+                    self.on_finish(self)
+            except Exception as exc:
+                self._end("failed", f"{type(exc).__name__}: {exc}")
+            with self.lock:
+                if self.state == "running" and self.ended:
+                    self.state = "finished"
 
     def _note(self, text: str) -> None:
         self.note = text
@@ -206,8 +215,9 @@ class Run:
                     break
                 self.events.append(event)
                 self.note = event["type"]
-                if event["type"] == "finished" and self.state == "running":
-                    self.state = "finished"
+                if event["type"] == "finished":
+                    self.ended = True
+                    self.note = "Wrapping up"
 
     def _end(self, state: str, error: str | None = None) -> None:
         with self.lock:
