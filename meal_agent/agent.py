@@ -121,7 +121,8 @@ def _run(household, scope, recipes, store, ledger, answer, contingency, label, s
         return result("needs_choice", quote, blocker="repair loop did not converge")
 
     # 4. Authorize exactly this cart and submit only if it passes the hard checks.
-    auth = Authorization(store=store.name, fulfillment="pickup", cart_hash=cart_hash(quote),
+    auth = Authorization(store=store.name, fulfillment=getattr(store, "fulfillment", "pickup"),
+                         cart_hash=cart_hash(quote),
                          max_charge_cents=scope.cap_cents)
     if not traced("check_authorization", "span", may_submit)(quote, auth):
         log.append(f"blocked: ${quote.total_cents / 100:.2f} exceeds authorized "

@@ -213,6 +213,7 @@ class NotteStore:
     def __init__(self, profile: StoreProfile, restrictions: set[str], viewer: bool = False):
         self.profile = profile
         self.name = profile.name
+        self.fulfillment = profile.fulfillment
         self.restrictions = sorted(restrictions)
         self.viewer = viewer
         self._browser = None
@@ -364,7 +365,7 @@ class NotteStore:
             return Order(total_cents=cart.total_cents or 0, status="failed")
         traced("go_to_review", "tool", act_until)(
             s, f"go to checkout and continue with {auth.fulfillment}, the saved address and the saved "
-               "payment method, keeping the default tip. Set every item's replacement preference to "
+               f"payment method. Set the tip to exactly ${quote.tip_cents / 100:.2f}. Set every item's replacement preference to "
                "'Don't replace' (refund instead), because a shopper's substitute could break a dietary "
                "restriction or the budget. Continue until the final review page with the "
                "place-order button. Do NOT place the order.")
