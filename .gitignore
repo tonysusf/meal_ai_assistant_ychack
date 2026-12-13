@@ -224,3 +224,6 @@ __marimo__/
 
 .env
 outputs/
+
+# macOS
+.DS_Store
