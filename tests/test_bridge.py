@@ -738,3 +738,62 @@ def test_asking_for_a_meal_puts_it_first_in_the_next_plan_but_never_past_a_stric
     _, pantry = api("GET", "/api/ideas/pantry?scenario=normal")
     counts = [len(i["to_buy"]) for i in pantry["ideas"]]
     assert counts == sorted(counts) and "peanut_noodles" not in [i["recipe_id"] for i in pantry["ideas"]]
+
+
+# ---- one Notte browser profile, and so one browser session, per signed-in user -----------
+
+
+class HeldTransport:
+    """Records the request a run would send to its worker, and holds the run open."""
+    poll_seconds = 0.02
+    seen: list = []
+
+    def __init__(self, directory):
+        self.stop = False
+
+    def start(self, request, note):
+        HeldTransport.seen.append(request)
+
+    def read_events(self):
+        return ""
+
+    def write_replies(self, text):
+        pass
+
+    def exited(self):
+        return "stopped" if self.stop else None
+
+    def close(self):
+        pass
+
+
+def test_each_signed_in_user_shops_in_their_own_notte_profile_at_the_same_time(tmp_path, monkeypatch):
+    monkeypatch.setenv("NOTTE_API_KEY", "test-key")
+    monkeypatch.setenv("NOTTE_PROFILE_ID", "host-profile")
+    monkeypatch.setenv("NOTTE_VAULT_ID", "host-vault")
+    HeldTransport.seen = []
+    users = {}
+    for name in ("ana", "ben", "cy"):
+        users[name] = Runs(tmp_path / "accounts" / name, local=True, transport=HeldTransport, use_host_profile=False)
+    for name in ("ana", "ben"):  # cy never connected a store
+        link = users[name].link
+        link.path.parent.mkdir(parents=True)
+        link.path.write_text(json.dumps({"profile_id": f"profile-{name}", "store": "instacart-safeway", "address": None, "at": "now"}))
+
+    live = {"scenario": "normal", "store": "live", "live_store": "instacart-safeway"}
+    started = {name: runs.start(live) for name, runs in users.items()}  # three people, all at once: nobody is refused
+    deadline = time.monotonic() + 5
+    while len(HeldTransport.seen) < 3 and time.monotonic() < deadline:
+        time.sleep(0.02)
+    sent = [request["env"] for request in HeldTransport.seen]
+    assert sorted(env["NOTTE_PROFILE_ID"] for env in sent) == ["", "profile-ana", "profile-ben"]
+    # Nobody rides on the host's signed-in store account or its vault, and nobody on a neighbour's.
+    assert all(env["NOTTE_VAULT_ID"] == "" and env["NOTTE_PROFILE_ID"] != "host-profile" for env in sent)
+    # One run at a time is per person, not for the whole app.
+    with pytest.raises(BridgeError):
+        users["ana"].start(live)
+    for runs in users.values():
+        for run in runs.runs.values():
+            run.transport.stop = True
+        runs.shutdown(2)
+    assert all(run.id for run in started.values())

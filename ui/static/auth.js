@@ -77,11 +77,14 @@ export async function signOut(button, error) {
 }
 
 export function signIn(view, proceed) {
-  view.replaceChildren(html`<section class="empty sign-in">
-    <span class="label">Welcome to Sous</span>
-    <h2 class="display big">What’s for dinner?</h2>
-    <p>Plan meals around your household, your pantry and your budget.</p>
-    <div class="card">
+  document.body.classList.add('intro');
+  const leave = () => { document.body.classList.remove('intro'); proceed(); };
+  view.replaceChildren(html`<section class="sign-in">
+    <img class="hero" src="/art/intro-hero.jpg" alt="" width="390" height="460">
+    <div class="stack words">
+      <span class="label">Welcome to Sous</span>
+      <h2 class="display big">What’s for dinner?</h2>
+      <p>Plan meals around your household, your pantry and your budget.</p>
       <div id="google-button">Loading Google sign-in…</div>
       <form class="email-form" method="post" hidden>
         <label class="stack">Email
@@ -102,7 +105,7 @@ export function signIn(view, proceed) {
   const button = view.querySelector('#google-button');
   const error = view.querySelector('[role=alert]');
   const guest = view.querySelector('#guest');
-  guest.onclick = () => { useGuest(true); proceed(); };
+  guest.onclick = () => { useGuest(true); leave(); };
   const form = view.querySelector('.email-form');
   const submit = form.querySelector('[type=submit]');
   const toggle = form.querySelector('[type=button]');
@@ -138,7 +141,7 @@ export function signIn(view, proceed) {
   };
   if (!identity.client_id) {
     button.remove();
-    view.querySelector('.card > .small').remove();
+    view.querySelector('.words > .small').remove();
     return;
   }
   loadGoogle().then((gis) => {
