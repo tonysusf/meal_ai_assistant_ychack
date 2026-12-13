@@ -1,6 +1,8 @@
 // #21. Read-only profiles at #/family and #/family/<synthetic id>.
 import { api, esc, html, money } from '../api.js';
 
+import { demo } from '../demo.js';
+
 export const title = 'Who we feed';
 
 function portrait(person) {
@@ -117,7 +119,7 @@ export function render(view, shell) {
   let left = false;
   const id = location.hash.split('/')[2];
   view.append(html`<p role="status">Loading family…</p>`);
-  api.household().then(data => {
+  api.household(demo.scenario).then(data => {
     if (left) return;
     view.replaceChildren();
     if (!id) return overview(view, shell, data);
