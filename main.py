@@ -1,0 +1,125 @@
+"""Launch an agent run in a smol cloud machine (default) or on this computer."""
+import argparse
+import json
+import os
+import sys
+from contextlib import redirect_stdout
+from datetime import UTC, datetime
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from urllib.parse import urlsplit
+from uuid import uuid4
+
+from dotenv import load_dotenv
+from rich.console import Console
+
+ROOT = Path(__file__).resolve().parent
+GUEST = "/tmp/app"
+# Keys forwarded into the guest. SMOL_CLOUD_TOKEN stays on the host.
+GUEST_KEYS = (
+    "NOTTE_API_KEY", "NOTTE_VIEWER", "TRACEROOT_API_KEY", "TRACEROOT_HOST_URL",
+    "OPENAI_API_KEY", "ANTHROPIC_API_KEY",
+)
+SECRETS = ("NOTTE_API_KEY", "TRACEROOT_API_KEY", "SMOL_CLOUD_TOKEN", "OPENAI_API_KEY", "ANTHROPIC_API_KEY")
+log = Console(stderr=True, markup=False, highlight=False)
+
+
+def sources() -> list[Path]:
+    """Files uploaded to the guest: the worker, the package and the locked deps."""
+    files = [ROOT / "worker.py", ROOT / "pyproject.toml", ROOT / "uv.lock"]
+    return files + sorted((ROOT / "meal_agent").glob("*.py"))
+
+
+def run_cloud(task: str, args: dict, out: Path) -> list[str]:
+    from smol import ConnectOptions, ExecOptions, Machine, MachineConfig
+
+    config = MachineConfig(
+        image="ghcr.io/astral-sh/uv:python3.12-bookworm-slim",
+        command=["sleep", "900"], network=True, ttl_seconds=900,
+    )
+    log.print("Starting smol cloud machine")
+    with Machine.create(config, ConnectOptions(target="cloud")) as machine:
+        log.print(f"Preparing worker on {machine.id}")
+        machine.exec(["mkdir", "-p", f"{GUEST}/meal_agent"], ExecOptions(timeout=30))
+        for path in sources():
+            machine.write_file(f"{GUEST}/{path.relative_to(ROOT)}", path.read_bytes())
+        setup = machine.exec(
+            ["uv", "sync", "--locked", "--no-default-groups"],
+            ExecOptions(workdir=GUEST, timeout=300),
+        )
+        if setup.exit_code:
+            raise RuntimeError(f"Worker setup failed. {setup.stderr[-800:]}")
+
+        env = {key: os.environ[key] for key in GUEST_KEYS if os.getenv(key)}
+        log.print(f"Running task {task}")
+        result = machine.exec(
+            [f"{GUEST}/.venv/bin/python", f"{GUEST}/worker.py"],
+            ExecOptions(workdir=GUEST, timeout=900,
+                        stdin=json.dumps({"task": task, "args": args, "env": env})),
+        )
+        if result.exit_code:
+            raise RuntimeError(f"Worker failed. {result.stderr[-800:]}")
+        files = json.loads(machine.read_file(f"{GUEST}/out/result.json"))["files"]
+        for name in files:
+            (out / name).write_bytes(machine.read_file(f"{GUEST}/out/{name}"))
+        return files
+
+
+def execute(task: str, args: dict, output: Path, local: bool) -> Path:
+    output.mkdir(parents=True, exist_ok=True)
+    destination = output / (datetime.now(UTC).strftime("%Y%m%d_%H%M%S_") + uuid4().hex[:8])
+    with TemporaryDirectory(dir=output) as tmp:
+        directory = Path(tmp)
+        if local:
+            with redirect_stdout(sys.stderr):
+                from worker import run
+
+                log.print(f"Running task {task} locally")
+                run(task, args, directory)
+            (directory / "result.json").unlink()
+        else:
+            run_cloud(task, args, directory)
+        directory.rename(destination)
+    return destination
+
+
+def http_url(value: str) -> str:
+    parsed = urlsplit(value)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username is not None:
+        raise argparse.ArgumentTypeError("Provide an HTTP(S) URL without embedded credentials")
+    return value
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--local", action="store_true", help="Skip smol. Still uses a live Notte browser.")
+    parser.add_argument("--output", type=Path, default=Path("outputs"), help="Parent directory for runs")
+    tasks = parser.add_subparsers(dest="task", required=True)
+    smoke = tasks.add_parser("smoke", help="Open the store in Notte and screenshot it")
+    smoke.add_argument("store_url", type=http_url)
+    ns = parser.parse_args()
+
+    load_dotenv(ROOT / ".env")
+    required = ["NOTTE_API_KEY"] if ns.local else ["NOTTE_API_KEY", "SMOL_CLOUD_TOKEN"]
+    missing = [name for name in required if not os.getenv(name)]
+    if missing:
+        parser.error("Missing " + ", ".join(missing) + ". Set environment variables or use .env")
+    if not os.getenv("TRACEROOT_API_KEY"):
+        log.print("TraceRoot disabled (no API key)")
+
+    args = {"store_url": ns.store_url} if ns.task == "smoke" else {}
+    try:
+        directory = execute(ns.task, args, ns.output, ns.local)
+    except Exception as exc:
+        message = str(exc)
+        for name in SECRETS:
+            if os.getenv(name):
+                message = message.replace(os.environ[name], "[redacted]")
+        log.print(f"{type(exc).__name__}: {message}")
+        return 1
+    log.print(f"Saved files in {directory.resolve()}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

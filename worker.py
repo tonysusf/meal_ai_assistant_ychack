@@ -1,0 +1,31 @@
+"""Entry point for one agent run. Runs inside the smol machine, or locally with --local.
+
+Reads {"task": ..., "args": {...}, "env": {...}} as JSON on stdin, writes output
+files to ./out and lists them in out/result.json.
+"""
+import json
+import os
+import sys
+from pathlib import Path
+
+from meal_agent import smoke
+from meal_agent.tracing import session, traced
+
+# Add new tasks here, e.g. "shop" for the full plan -> cart -> checkout run.
+TASKS = {
+    "smoke": lambda args, out: smoke.capture(args["store_url"], out),
+}
+
+
+def run(task: str, args: dict, out: Path) -> list[str]:
+    out.mkdir(parents=True, exist_ok=True)
+    with session():
+        files = traced("meal_agent", "agent", TASKS[task])(args, out)
+    (out / "result.json").write_text(json.dumps({"task": task, "files": files}), encoding="utf-8")
+    return files
+
+
+if __name__ == "__main__":
+    request = json.load(sys.stdin)
+    os.environ.update(request["env"])
+    run(request["task"], request["args"], Path.cwd() / "out")

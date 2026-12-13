@@ -1,0 +1,16 @@
+[project]
+name = "meal-ai-assistant"
+version = "0.1.0"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "notte-sdk>=1.10.34",
+    "traceroot>=0.5.2",
+    "pydantic>=2",
+]
+
+[dependency-groups]
+host = ["python-dotenv>=1.2.4", "rich>=15.0.0", "smolmachines>=1.40.5", "pillow>=13"]
+dev = ["pytest>=9.2.0"]
+
+[tool.uv]
+default-groups = ["host", "dev"]
