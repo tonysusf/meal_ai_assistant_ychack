@@ -2,13 +2,13 @@
 // Screens inside the thread: plan and menu approval (#23), cart (#17),
 // live steps (#18), order result (#19). See thread.js.
 import { api, esc, html, money } from '../api.js';
+import { demo } from '../demo.js';
 import { clear, reply, resume, run, start, subscribe } from '../run.js';
 import { statusLine, thread } from '../thread.js';
 
 export const title = 'Sous';
 export const status = 'Ready when you are';
 
-let scenario = 'memory_demo';
 let config = null;  // /api/config, loaded once
 const extras = {};  // per finished run: the previous run of the same situation, saved feedback
 let extrasFor = null;
@@ -19,28 +19,20 @@ function starter(view, shell) {
       <h2 class="display big">What are we eating?</h2>
       <p>I plan the week around who's eating and what's in the pantry, then shop for the rest. You approve the menu, then the cart.</p>
       <button class="button primary" id="plan-week">Plan this week</button>
-      <label class="stack tight small" for="scenario">Demo situation
-        <select id="scenario" class="select"></select>
-      </label>
       <div class="notice" id="bridge" hidden></div>
     </div>`);
-  const select = view.querySelector('#scenario');
   const notice = view.querySelector('#bridge');
   api.config().then((loaded) => {
     config = loaded;
-    select.append(...config.scenarios.map((s) => {
-      const option = new Option(s.title, s.id, false, s.id === scenario);
-      return option;
-    }));
     notice.hidden = false;
-    notice.textContent = `Runs on ${config.mode === 'local' ? 'this computer' : 'a smol machine'} · hard cap ${money(config.cap_cents)}`;
+    const situation = config.scenarios.find((s) => s.id === demo.scenario)?.title || demo.scenario;
+    notice.textContent = `Demo: ${situation}${demo.contingency ? '' : ', repair logic off'} · hard cap ${money(config.cap_cents)}`;
   }).catch((error) => {
     notice.hidden = false;
     notice.innerHTML = `Can't reach the agent: ${esc(error.message)}`;
     shell.setStatus('Offline');
   });
-  select.addEventListener('change', () => { scenario = select.value; });
-  view.querySelector('#plan-week').addEventListener('click', () => start({ scenario }));
+  view.querySelector('#plan-week').addEventListener('click', () => start({ scenario: demo.scenario, contingency: demo.contingency }));
 }
 
 export function render(view, shell) {
