@@ -1,7 +1,7 @@
 // App shell: header, tab bar and hash routing. Issue #16.
 // Each screen is a module in views/ exporting { title, status?, tab?, back?, render(view, shell) }.
 // render() fills the <main> element; it may return a cleanup function, called on leaving.
-import { initAuth, signIn, signedIn, signOut, needsOnboarding } from './auth.js';
+import { initAuth, signIn, signedIn, signOut, needsSetup } from './auth.js';
 import * as chat from './views/chat.js';
 import * as eat from './views/eat.js';
 import * as family from './views/family.js';
@@ -31,8 +31,19 @@ export const shell = {
   dock,
 };
 
+let setup = false;  // true until a household is saved, on servers with sign-in
+
 function show() {
   const name = location.hash.replace(/^#\/?/, '').split('/')[0] || 'chat';
+  // Set-up comes first: no chat, meals or family screens until the household is saved.
+  if (setup && name !== 'welcome') {
+    needsSetup().then((still) => {
+      setup = still;
+      if (still) history.replaceState(null, '', '#/welcome/1');
+      show();
+    });
+    return;
+  }
   const screen = routes[name];
   if (!screen) return shell.go('chat');
   if (typeof cleanup === 'function') cleanup();
@@ -59,9 +70,7 @@ function show() {
 }
 
 async function openApp() {
-  // Straight after signing up, signing in or choosing guest: a new user sets up their household first.
-  const fresh = !location.hash.replace(/^#\/?/, '');
-  if (fresh && await needsOnboarding()) history.replaceState(null, '', '#/welcome/1');
+  setup = await needsSetup();
   window.addEventListener('hashchange', show);
   show();
 }

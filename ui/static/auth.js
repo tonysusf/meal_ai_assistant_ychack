@@ -60,17 +60,16 @@ export function accountCard() {
   return card;
 }
 
-// A new user is sent to onboarding once per browser session: someone who came through the
-// sign-in screen (signed up, signed in or chose guest) and has no saved household yet.
-export async function needsOnboarding() {
-  if (!identity.client_id) return false;  // no sign-in screen on this server: nothing to follow
-  const key = `sous-onboarded-${identity.user?.account || 'guest'}`;
-  try {
-    if (sessionStorage.getItem(key)) return false;
-    sessionStorage.setItem(key, '1');
-  } catch { return false; }  // without storage we could not tell "already shown" from "new"
+// With sign-in on, everyone sets up their household before using the app: straight after
+// signing up, signing in or choosing guest, and until something is saved.
+export async function needsSetup() {
+  if (!identity.client_id) return false;  // no sign-in screen on this server: the plain demo
   try { return !(await api.household('memory_demo')).saved; } catch { return false; }
 }
+
+// A guest who wants to shop for real goes back to the sign-in screen to create an account.
+export function createAccount() { changeSession(); }
+export function authOn() { return Boolean(identity.client_id); }
 
 export function signedIn() {
   return Boolean(identity.user);
