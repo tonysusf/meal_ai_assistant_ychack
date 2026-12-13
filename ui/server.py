@@ -105,6 +105,10 @@ def make_handler(runs: Runs, output: Path):
                 return self.send_json({
                     "mode": "local" if runs.local else "smol cloud",
                     "scenarios": interactive.scenarios(), "cap_cents": scope.cap_cents,
+                    # Live shopping: which stores, whether Notte is set up, and whether a
+                    # signed-in store profile exists (needed to check out).
+                    "live": {"stores": interactive.live_stores(), "ready": bool(os.getenv("NOTTE_API_KEY")),
+                             "signed_in": bool(os.getenv("NOTTE_PROFILE_ID"))},
                     # Where traces can be opened; null when tracing is off.
                     "traceroot_url": (os.getenv("TRACEROOT_HOST_URL") or "https://app.traceroot.ai")
                     if os.getenv("TRACEROOT_API_KEY") else None,

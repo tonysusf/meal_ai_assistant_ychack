@@ -56,6 +56,27 @@ function contingencyCard(context, repair, before, after) {
     </section>`;
 }
 
+// What the store's own final checkout page says, read back before the user approves.
+function reviewCard(data) {
+  const rows = [
+    ['Deliver to', data.address], ['When', data.delivery], ['Pay with', data.payment],
+    ['Items', data.items_cents == null ? null : `${data.item_count ?? ''} ${money(data.items_cents)}`.trim()],
+    ['Fees', data.fees_cents == null ? null : money(data.fees_cents)],
+    ['Tip', data.tip_cents == null ? null : money(data.tip_cents)],
+    ['Tax', data.tax_cents == null ? null : money(data.tax_cents)],
+    ['Store total', data.total_cents == null ? null : money(data.total_cents)],
+  ].filter(([, value]) => value);
+  return html`
+    <section class="card outlined review" aria-label="The store's final checkout page">
+      <span class="label">Read from the store's final page</span>
+      <div class="stack tight small">
+        ${rows.map(([label, value]) => `<div class="row spread"><span>${esc(label)}</span><b>${esc(value)}</b></div>`).join('')}
+      </div>
+      ${data.blockers.length || !data.ready_to_place ? `<div class="notice"><b>Not ready to order.</b> ${esc(data.blockers.join('; ') || 'No place-order button or no payment method on the page.')}</div>`
+        : '<p class="small">I stopped here. The order is not placed until you approve.</p>'}
+    </section>`;
+}
+
 const BLOCKERS = [
   [/^menu not approved/, "You didn't approve the menu, so I never went to the store."],
   [/^cart not approved/, "You didn't approve the cart, so nothing was submitted."],
@@ -65,7 +86,8 @@ const BLOCKERS = [
   [/^no reply/, "I didn't hear back in time, so I stopped."],
   [/repairs tried/, "I tried twice to fix this and couldn't. That's my limit before asking you."],
   [/^no eligible recipe/, "No recipe left that fits everyone's restrictions and the time limit."],
-  [/not built yet/, "The live store isn't connected yet. Run with the demo store for now."],
+  [/^final page not ready/, "I built the real cart and walked checkout to the last page, but the store wasn't ready to take the order."],
+  [/^no signed-in store profile/, 'The cart is built and checked, but no store account is signed in, so I stopped before checkout.'],
 ];
 
 function traceRow(data, config) {
@@ -293,7 +315,10 @@ export function thread(run, config, extras = {}) {
       nodes.push(bubble('user', 'Plan this week'));
       nodes.push(bubble('agent', `On it. Planning ${data.scope.meals.length} meals, staying under ${money(data.scope.cap_cents)}.`));
     } else if (type === 'browser') {
+      nodes.push(step(data.step === 'checkout' ? 'Opened a fresh browser at the store to check out' : 'Opened a browser at the store'));
       if (data.viewer_url) nodes.push(html`<a class="button" href="${esc(data.viewer_url)}" target="_blank" rel="noopener">Watch the browser</a>`);
+    } else if (type === 'review') {
+      nodes.push(reviewCard(data));
     } else if (type === 'plan') {
       if (data.reason === 'initial') nodes.push(step(`Planned ${Object.keys(data.plan.meals).length} meals around who's eating and the pantry`));
       context.plan = data.plan;

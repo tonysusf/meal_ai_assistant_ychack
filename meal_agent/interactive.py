@@ -4,27 +4,107 @@ Named `interactive`, not `shop`, so the live-store work can use `shop` and
 `checkout` for its two-step command-line flow.
 
 Reports every step through a `Mailbox` and waits for the user at the pantry
-question, the menu and the cart. Runs against the offline fixture store, or
-the live Notte store once #5 and #7 land (same `Store` interface).
+question, the menu and the cart. Runs against the offline fixture store or a
+live store in a Notte browser (same `Store` interface).
+
+A live run follows the two-step flow from `meal_agent/live.py`, inside one
+worker: build the real cart and walk checkout to the final page (never placing
+it), close the browser, wait for the user's approval, then check out in a fresh
+browser session. No browser is held open while a person decides.
 
 args:
   scenario     a scenario id from fixtures/scenarios.json, or "memory_demo" (default)
   store        "fixture" (default) or "live"
-  store_url    required for "live"
+  live_store   which live store profile; default "instacart-safeway"
   contingency  false runs the "before" agent (no repair); default true
   pantry       pantry ledger lines from an earlier run, to carry memory forward
   wait_seconds how long each wait point waits before the run stops
 """
 import json
+import os
 from pathlib import Path
 
-from meal_agent import evals
-from meal_agent.agent import run_week
+from meal_agent import agent, evals
+from meal_agent.agent import RunResult, run_week
 from meal_agent.events import Mailbox, WaitTimeout
 from meal_agent.models import PantryItem
 from meal_agent.pantry import Ledger
 
 PANTRY = "pantry.jsonl"
+LIVE_STORE = "instacart-safeway"
+
+
+def live_stores() -> list[str]:
+    from meal_agent.shopping import PROFILES
+
+    return sorted(PROFILES)
+
+
+def _viewer_url(session) -> str | None:
+    """Notte's live view of the browser, if this session has one."""
+    try:
+        return session.status().viewer_url
+    except Exception:
+        return None
+
+
+def _live(store_name: str, restrictions: set[str], go, box: Mailbox) -> RunResult:
+    """Cart and final-page review in one browser; approval; checkout in a second."""
+    from meal_agent.shopping import PROFILES, NotteStore
+
+    profile = PROFILES[store_name]
+
+    def stopped(result: RunResult, status: str, blocker: str) -> RunResult:
+        result.log.append(f"{status}: {blocker}")
+        return result.model_copy(update={"status": status, "blocker": blocker})
+
+    class Lazy:
+        """Opens the store's browser at the first quote, so none is open while the menu waits."""
+
+        name, fulfillment, store = profile.name, profile.fulfillment, None
+
+        def quote(self, to_buy):
+            if self.store is None:
+                self.store = NotteStore(profile, restrictions, viewer=bool(os.getenv("NOTTE_VIEWER"))).__enter__()
+                box.emit("browser", step="shop", session_id=self.store.session.session_id,
+                         viewer_url=_viewer_url(self.store.session))
+            return self.store.quote(to_buy)
+
+    # Step 1. Build the real cart, then walk checkout to the last page and read it back.
+    lazy = Lazy()
+    try:
+        result = go(lazy, submit=False)
+        if result.status != "awaiting_approval":
+            return result
+        review = lazy.store.review(result.quote, result.authorization)
+        box.emit("review", **review.model_dump())
+    finally:
+        if lazy.store is not None:
+            lazy.store.__exit__(None, None, None)
+    quote, auth = result.quote, result.authorization
+
+    if review.blockers or not review.ready_to_place:
+        why = "; ".join(review.blockers) or "the store's final page is not ready to place an order"
+        return stopped(result, "blocked", f"final page not ready: {why}")
+    if not os.getenv("NOTTE_PROFILE_ID"):
+        # Without a signed-in profile the cart does not survive to a second session.
+        return stopped(result, "blocked", "no signed-in store profile: cart built and checked, stopped before checkout")
+
+    # The human gate, with no browser open.
+    if not box.approve_cart(quote, auth):
+        return stopped(result, "needs_choice", "cart not approved")
+    result.log.append(f"cart {auth.cart_hash} approved by user, max ${auth.max_charge_cents / 100:.2f}")
+
+    # Step 2. A fresh session: recheck the cart and the final page, then place it once.
+    with NotteStore(profile, restrictions, viewer=bool(os.getenv("NOTTE_VIEWER"))) as store:
+        box.emit("browser", step="checkout", session_id=store.session.session_id,
+                 viewer_url=_viewer_url(store.session))
+        order = agent.checkout(store, quote, auth)
+    box.emit("order", order=order.model_dump())
+    if order.status != "confirmed" or not order.order_id:
+        return stopped(result.model_copy(update={"order": order}), "blocked", "order not confirmed")
+    result.log.append(f"order {order.order_id} confirmed, ${order.total_cents / 100:.2f}")
+    return result.model_copy(update={"status": "ordered", "order": order})
 
 
 def scenario(spec: dict, scenario_id: str) -> dict:
@@ -82,22 +162,14 @@ def _run(args: dict, out: Path, box: Mailbox) -> None:
         pantry=[item.model_dump() for item in ledger.state().values()],
     )
 
-    def go(store):
+    def go(store, submit=True):
         return run_week(household, scope, recipes, store, ledger, box.answer,
                         contingency=bool(args.get("contingency", True)),
-                        label=f"interactive {sc['id']}", hooks=box)
+                        label=f"interactive {sc['id']}", hooks=box, submit=submit)
 
     if live:
-        from meal_agent.browser import browser
-        from meal_agent.shopping import NotteStore
-
-        try:
-            with browser() as session:
-                result = go(NotteStore(session, args["store_url"], args.get("store_name", "live store")))
-        except NotImplementedError as exc:
-            box.emit("finished", status="blocked",
-                     blocker=f"the live store is not built yet (issue {exc}); run with the fixture store")
-            return
+        restrictions = household.restrictions([p.id for p in household.people])
+        result = _live(args.get("live_store", LIVE_STORE), restrictions, go, box)
     else:
         result = go(evals.make_store(sc.get("catalog")))
 

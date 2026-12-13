@@ -23,7 +23,7 @@ from uuid import uuid4
 from meal_agent.events import EVENTS, REPLIES
 
 ROOT = Path(__file__).resolve().parent.parent
-RUN_SECONDS = 900  # same bound as the smol machine's TTL
+RUN_SECONDS = 1800  # same bound as the smol machine's TTL; a live shop plus two approvals fits
 KEPT = (EVENTS, "pantry.jsonl", "run.json")  # files kept from each run
 FEEDBACK = {"just_right", "too_much", "ran_out"}
 
@@ -307,13 +307,16 @@ class Runs:
             raise BridgeError(f"unknown scenario; choose one of {sorted(known)}")
         if store not in ("fixture", "live"):
             raise BridgeError('store must be "fixture" or "live"')
-        if store == "live" and not body.get("store_url"):
-            raise BridgeError("store_url is required for the live store")
+        live_store = body.get("live_store", interactive.LIVE_STORE)
+        if store == "live" and live_store not in interactive.live_stores():
+            raise BridgeError(f"live_store must be one of {interactive.live_stores()}")
+        if store == "live" and not os.getenv("NOTTE_API_KEY"):
+            raise BridgeError("the live store needs NOTTE_API_KEY; use the demo store or add the key")
         args = {"scenario": scenario, "store": store,
                 "contingency": body.get("contingency", True) is not False,
                 "wait_seconds": min(float(body.get("wait_seconds", 300)), 600)}
         if store == "live":
-            args |= {"store_url": body["store_url"], "store_name": body.get("store_name", "live store")}
+            args["live_store"] = live_store
         # Pantry memory: what the household told us in earlier runs of this scenario.
         memory = self._memory_file(scenario)
         if body.get("memory", True) is not False and memory.exists():
