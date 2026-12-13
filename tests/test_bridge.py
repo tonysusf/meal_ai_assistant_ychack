@@ -266,6 +266,8 @@ def read_events(directory: Path) -> list[dict]:
     return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
 
 
+@pytest.mark.xfail(reason="live-store merged: NotteStore's constructor changed; interactive.py's live mode "
+                          "moves to the shop/checkout two-step flow in a follow-up (see #12)", strict=True)
 def test_live_store_is_reported_as_not_built_yet(tmp_path, monkeypatch):
     """Until #5 lands, a live run stops with a clear reason and never orders."""
     monkeypatch.setenv("NOTTE_API_KEY", "dummy")

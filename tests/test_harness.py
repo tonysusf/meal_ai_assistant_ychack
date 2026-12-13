@@ -114,3 +114,32 @@ def test_invalid_url(url, monkeypatch):
     with pytest.raises(SystemExit) as error:
         main.main()
     assert error.value.code == 2
+
+
+def test_shop_needs_typed_approval_before_checkout(tmp_path, monkeypatch):
+    result = {"status": "awaiting_approval", "log": [], "cap_cents": 3000,
+              "plan": {"meals": {"dinner-1": "chicken_rice_bowl"}},
+              "quote": {"lines": [], "fees_cents": 0, "tax_cents": 0, "tip_cents": 0,
+                        "weight_reserve_cents": 0},
+              "authorization": {"store": "target", "fulfillment": "pickup",
+                                "cart_hash": "abc123def456", "max_charge_cents": 3000}}
+    calls = []
+
+    def fake_execute(task, args, output, local):
+        calls.append(task)
+        d = tmp_path / task
+        d.mkdir(exist_ok=True)
+        (d / "live_result.json").write_text(json.dumps(result))
+        return d
+
+    monkeypatch.setattr(main, "execute", fake_execute)
+    monkeypatch.setenv("NOTTE_PROFILE_ID", "profile")
+    monkeypatch.setattr(sys, "argv", ["main.py", "shop"])
+    monkeypatch.setattr("builtins.input", lambda prompt: "yes")
+    assert main.main() == 0
+    assert calls == ["shop"]  # "yes" is not the cart code: no checkout
+
+    calls.clear()
+    monkeypatch.setattr("builtins.input", lambda prompt: "abc123")
+    assert main.main() == 0
+    assert calls == ["shop", "checkout"]

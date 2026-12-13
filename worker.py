@@ -12,7 +12,7 @@ import os
 import sys
 from pathlib import Path
 
-from meal_agent import evals, interactive, smoke
+from meal_agent import evals, interactive, live, smoke
 from meal_agent.tracing import session, traced
 
 TASKS = {
@@ -20,9 +20,12 @@ TASKS = {
     "eval": lambda args, out: evals.run(out),
     # One run driven from the UI: plan -> menu approval -> cart -> approval -> order.
     "interactive": interactive.run,
+    # Live store, two steps with the user's approval in between.
+    "shop": live.shop,
+    "checkout": live.checkout,
 }
 # Tasks that create their own root spans (one trace per agent run) instead of one per task.
-OWN_TRACES = {"eval", "interactive"}
+OWN_TRACES = {"eval", "interactive", "shop", "checkout"}
 
 
 def run(task: str, args: dict, out: Path) -> list[str]:
