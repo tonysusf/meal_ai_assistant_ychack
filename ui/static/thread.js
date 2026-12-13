@@ -1,6 +1,6 @@
 // Turns a run's events into the chat thread. Pure: events in, DOM out.
 // Plan card and menu approval: #23. Pantry question and cart: #17.
-// Still in plain form: live steps and the contingency card (#18), order result (#19).
+// Live steps, the contingency card and trace link: #18. Order result and what was learned: #19.
 import { esc, html, money } from './api.js';
 
 const words = (id) => String(id).replace(/[_-]+/g, ' ');
@@ -9,6 +9,76 @@ const amount = (quantity, unit) => `${parseFloat(Number(quantity).toFixed(2))} $
 
 function bubble(who, text) {
   return html`<div class="bubble ${who}">${esc(text)}</div>`;
+}
+
+// ---- #18: what the agent is doing, the contingency moment, where to look ------
+
+// One finished step of the run. Small on purpose: the cards carry the decisions.
+function step(text, problem = false) {
+  return html`<div class="step${problem ? ' problem' : ''}">${esc(text)}</div>`;
+}
+
+// What went wrong, what was rejected and why, the one meal that changed, the new total.
+function contingencyCard(context, repair, before, after) {
+  const { issue, meal_id: mealId, rejected, chosen } = repair;
+  const { household, scope, recipes } = context.started;
+  const recipeName = (id) => recipes[id]?.name || title(id);
+  const line = before?.quote.lines.find((l) => l.ingredient === issue.ingredient);
+  const slot = scope.meals.find((m) => m.id === mealId);
+  const people = household.people.filter((p) => slot?.eaters.includes(p.id));
+  const who = (p) => p.name || title(p.id);
+
+  let problem;
+  if (issue.issue_code === 'unsafe_substitute' && line) {
+    const clash = people.filter((p) => p.strict_restrictions?.some((r) => line.contains.includes(r)));
+    const what = line.contains.length ? `contains ${line.contains.map(words).join(', ')}` : 'has no ingredient label I can verify';
+    problem = `${line.substitute ? `The store offered ${line.product} in place of ${words(issue.ingredient)}` : line.product}. It ${what}`
+      + (clash.length ? `, and ${clash.map(who).join(' and ')} can't have that.` : ', so it is not safe to assume.');
+  } else if (issue.issue_code === 'out_of_stock') {
+    problem = `${title(issue.ingredient)} is out of stock, and there was no safe replacement.`;
+  } else if (issue.issue_code === 'over_cap' && before) {
+    problem = `The cart came to ${money(before.total_cents)}, which is ${money(before.total_cents - before.cap_cents)} over your ${money(before.cap_cents)} hard cap.`;
+  } else {
+    problem = `${title(issue.issue_code)}${issue.ingredient ? `: ${words(issue.ingredient)}` : ''}.`;
+  }
+  const others = scope.meals.filter((m) => m.id !== mealId).map((m) => title(m.id));
+
+  return html`
+    <section class="card orchid contingency" aria-label="A change to the plan">
+      <span class="label">${esc({ unsafe_substitute: 'Rejected a substitute', out_of_stock: 'Out of stock', over_cap: 'Over the cap' }[issue.issue_code] || 'Problem')}</span>
+      <p>${esc(problem)}</p>
+      <div class="swap-row">
+        <span class="label">${esc(title(mealId))}</span>
+        <b><s>${esc(recipeName(rejected))}</s> → ${esc(recipeName(chosen))}</b>
+      </div>
+      <p class="small">${others.length ? `${esc(others.join(' and '))} ${others.length > 1 ? 'are' : 'is'} unchanged. ` : ''}${
+        after ? `New total ${money(after.total_cents)}, ${after.over_cap ? 'still over' : 'under'} the ${money(after.cap_cents)} cap.` : 'Pricing the new cart…'}</p>
+    </section>`;
+}
+
+const BLOCKERS = [
+  [/^menu not approved/, "You didn't approve the menu, so I never went to the store."],
+  [/^cart not approved/, "You didn't approve the cart, so nothing was submitted."],
+  [/^over the hard cap/, "The cart was over your hard cap and I couldn't bring it under. I never raise the cap."],
+  [/^order not confirmed/, "The store didn't give me an order ID, so I'm not counting this as placed."],
+  [/^cart changed after approval/, 'The cart changed after you approved it, so I stopped.'],
+  [/^no reply/, "I didn't hear back in time, so I stopped."],
+  [/repairs tried/, "I tried twice to fix this and couldn't. That's my limit before asking you."],
+  [/^no eligible recipe/, "No recipe left that fits everyone's restrictions and the time limit."],
+  [/not built yet/, "The live store isn't connected yet. Run with the demo store for now."],
+];
+
+function traceRow(data, config) {
+  if (data.trace_id) {
+    return `<div class="row spread trace">
+      <span class="small">Trace <code>${esc(data.trace_id)}</code></span>
+      <span class="row">
+        <button class="chip" data-copy="${esc(data.trace_id)}">Copy ID</button>
+        ${config?.traceroot_url ? `<a class="chip" href="${esc(config.traceroot_url)}" target="_blank" rel="noopener">Open TraceRoot</a>` : ''}
+      </span>
+    </div>`;
+  }
+  return '<p class="small">Tracing was off for this run (no TraceRoot key), so there is no trace to open.</p>';
 }
 
 // ---- #23: this week, the plan, what's needed, approve or change -------------
@@ -136,21 +206,83 @@ function cartCard(context, event, active, busy) {
     </section>`;
 }
 
-function finishedNote(data) {
-  if (data.status === 'ordered') return null;  // the order line already said it
-  const reasons = {
-    needs_choice: 'Stopped. Nothing was ordered.',
-    blocked: 'Blocked. Nothing was ordered.',
-    failed: 'The run failed. Nothing was ordered.',
-  };
-  return html`<div class="notice"><b>${esc(reasons[data.status] || data.status)}</b> ${esc(data.blocker || '')}</div>`;
+// ---- #19: the order, what the agent learned, how it went -----------------------
+
+function orderCard(context, order) {
+  if (!order.order_id || order.status !== 'confirmed') {
+    // No order ID means it is not placed, whatever the store page looked like.
+    return html`<div class="notice"><b>Order ${esc(order.status)}.</b> There is no order ID, so this does not count as placed.</div>`;
+  }
+  const auth = context.auth;
+  return html`
+    <section class="card sky order" aria-label="Order placed">
+      <span class="label">Order placed</span>
+      <div class="row spread"><span class="display total">${money(order.total_cents)}</span><span class="small">total, all in</span></div>
+      <div class="stack tight small">
+        <div class="row spread"><span>Order ID</span><b>${esc(order.order_id)}</b></div>
+        ${auth ? `<div class="row spread"><span>Store</span><b>${esc(title(auth.store))} · ${esc(auth.fulfillment)}</b></div>
+        <div class="row spread"><span>You approved up to</span><b>${money(auth.max_charge_cents)}</b></div>` : ''}
+      </div>
+    </section>`;
+}
+
+// What changes next time. Only things the agent really keeps: pantry confirmations.
+function learnedCard(context, data, previous) {
+  const lessons = context.answers
+    .filter((a) => a.quantity != null)
+    .map((a) => `${title(a.ingredient)}: you have ${amount(a.quantity, a.unit)}. I won't ask again.`);
+  const unsure = context.answers.filter((a) => a.quantity == null)
+    .map((a) => `${title(a.ingredient)}: you weren't sure, so I priced it in and will ask next time.`);
+  const asked = data.asked?.length || 0;
+  let compare = '';
+  if (previous && previous.questions != null) {
+    compare = asked < previous.questions
+      ? `Last run I asked ${previous.questions} question${previous.questions === 1 ? '' : 's'}. This run: ${asked}. I remembered what you told me.`
+      : `Questions last run: ${previous.questions}. This run: ${asked}.`;
+  }
+  if (!lessons.length && !unsure.length && !compare) return null;
+  return html`
+    <section class="card orchid learned" aria-label="What changes next run">
+      <h2 class="display">${lessons.length ? 'Next run, I will remember' : 'What I knew this time'}</h2>
+      ${lessons.length || unsure.length ? `<ul>${[...lessons, ...unsure].map((l) => `<li>${esc(l)}</li>`).join('')}</ul>` : ''}
+      ${compare ? `<p class="compare">${esc(compare)}</p>` : ''}
+    </section>`;
+}
+
+const AMOUNTS = [['just_right', 'Just right'], ['too_much', 'Too much'], ['ran_out', 'Ran out']];
+
+function feedbackCard(saved) {
+  if (saved) {
+    const label = AMOUNTS.find(([id]) => id === saved.amount)?.[1] || saved.amount;
+    return html`<div class="notice"><b>Saved: ${esc(label)}.</b> ${saved.note ? `"${esc(saved.note)}" ` : ''}Kept with this run for next week's planning.</div>`;
+  }
+  return html`
+    <section class="card feedback" aria-label="How was the amount of food">
+      <p><b>When it's eaten: was it the right amount of food?</b></p>
+      <div class="row wrap">${AMOUNTS.map(([id, label]) => `<button class="chip" data-amount="${id}">${label}</button>`).join('')}</div>
+      <label class="stack tight small" for="feedback-note">Anything else (optional)
+        <input id="feedback-note" class="field" type="text" maxlength="500" placeholder="Too many carrots, ran out of eggs…">
+      </label>
+    </section>`;
+}
+
+function finishedNote(data, config) {
+  const stopped = data.status !== 'ordered';
+  const plain = BLOCKERS.find(([pattern]) => pattern.test(data.blocker || ''));
+  const heading = { needs_choice: 'Stopped. Nothing was ordered.', blocked: 'Blocked. Nothing was ordered.',
+                    failed: 'The run failed. Nothing was ordered.' }[data.status] || 'Done.';
+  return html`
+    <section class="card ${stopped ? 'lilac' : ''} run-end" aria-label="How the run ended">
+      ${stopped ? `<p><b>${esc(heading)}</b> ${esc(plain ? plain[1] : data.blocker || '')}</p>` : ''}
+      ${'trace_id' in data ? traceRow(data, config) : ''}
+    </section>`;
 }
 
 // ---- the thread ---------------------------------------------------------------
 
-export function thread(run) {
+export function thread(run, config, extras = {}) {
   const nodes = [];
-  const context = { started: null, plan: null, quote: null, changed: [], failed: null };
+  const context = { started: null, plan: null, quote: null, lastQuote: null, auth: null, answers: [], changed: [], failed: null };
   const recipeName = (id) => context.started?.recipes[id]?.name || title(id);
 
   for (const event of run.events) {
@@ -160,7 +292,10 @@ export function thread(run) {
       context.started = data;
       nodes.push(bubble('user', 'Plan this week'));
       nodes.push(bubble('agent', `On it. Planning ${data.scope.meals.length} meals, staying under ${money(data.scope.cap_cents)}.`));
+    } else if (type === 'browser') {
+      if (data.viewer_url) nodes.push(html`<a class="button" href="${esc(data.viewer_url)}" target="_blank" rel="noopener">Watch the browser</a>`);
     } else if (type === 'plan') {
+      if (data.reason === 'initial') nodes.push(step(`Planned ${Object.keys(data.plan.meals).length} meals around who's eating and the pantry`));
       context.plan = data.plan;
       if (data.reason === 'user_change') context.changed = data.changed;
       if (data.reason === 'repair') context.changed = [];
@@ -170,7 +305,11 @@ export function thread(run) {
     } else if (type === 'question') {
       nodes.push(questionCard(context, event, active, run.busy));
     } else if (type === 'answer') {
+      context.answers.push(data);
       nodes.push(bubble('user', data.quantity == null ? 'Not sure' : amount(data.quantity, data.unit)));
+      nodes.push(step(data.quantity == null
+        ? `Not sure about ${words(data.ingredient)}: I'll price it in and remember nothing`
+        : `Pantry updated: ${words(data.ingredient)}, ${amount(data.quantity, data.unit)} confirmed`));
     } else if (type === 'menu_approval') {
       if (active) nodes.push(planCard(context, event, true, run.busy));
     } else if (type === 'menu_decision') {
@@ -179,27 +318,35 @@ export function thread(run) {
       } else {
         nodes.push(planCard({ ...context, failed: null }, event, false, false));
         nodes.push(bubble('user', data.approved ? 'Menu approved' : 'Not this menu'));
+        if (data.approved) nodes.push(step('Menu approved: building the cart at the store'));
       }
     } else if (type === 'quote') {
       context.quote = data.quote;
-      nodes.push(bubble('agent', `Cart priced: ${money(data.total_cents)} against the ${money(data.cap_cents)} cap${
-        data.issues.length || data.over_cap ? '. Something needs fixing.' : '.'}`));
+      context.lastQuote = data;
+      const problems = data.issues.length + (data.over_cap ? 1 : 0);
+      nodes.push(step(`Priced the cart: ${money(data.total_cents)} against the ${money(data.cap_cents)} cap`, problems > 0));
+      if (!problems) {
+        nodes.push(step('Checked every label against strict restrictions: no conflicts'));
+        nodes.push(step('Checked the hard cap in code: under'));
+      }
     } else if (type === 'repair') {
-      nodes.push(bubble('agent', `Changed ${words(data.meal_id)}: ${recipeName(data.rejected)} → ${recipeName(data.chosen)} (${words(data.issue.issue_code)}${
-        data.issue.ingredient ? `: ${words(data.issue.ingredient)}` : ''}).`));
+      const after = run.events.find((e) => e.seq > seq && e.type === 'quote');
+      nodes.push(contingencyCard(context, data, context.lastQuote, after?.data));
     } else if (type === 'cart_approval') {
+      context.auth = data.auth;
       nodes.push(cartCard(context, event, active, run.busy));
     } else if (type === 'cart_decision') {
       nodes.push(bubble('user', data.approved ? 'Approved' : 'Not now'));
+      if (data.approved) nodes.push(step(`Approval recorded for cart ${data.cart_hash.slice(0, 6)}: rechecked, submitting`));
     } else if (type === 'order') {
-      nodes.push(bubble('agent', data.order.order_id
-        ? `Order ${data.order.order_id} ${data.order.status}: ${money(data.order.total_cents)}.`
-        : `Order ${data.order.status}. No order ID, so it does not count as placed.`));
+      nodes.push(orderCard(context, data.order));
     } else if (type === 'timeout') {
       nodes.push(bubble('agent', 'No answer in time, so I stopped.'));
     } else if (type === 'finished') {
-      const note = finishedNote(data);
-      if (note) nodes.push(note);
+      const learned = 'asked' in data ? learnedCard(context, data, extras.previous) : null;
+      if (learned) nodes.push(learned);
+      if (data.status === 'ordered') nodes.push(feedbackCard(extras.feedback));
+      nodes.push(finishedNote(data, config));
     }
   }
   if (run.error) nodes.push(html`<div class="notice"><b>Problem:</b> ${esc(run.error)}</div>`);

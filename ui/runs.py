@@ -25,6 +25,7 @@ from meal_agent.events import EVENTS, REPLIES
 ROOT = Path(__file__).resolve().parent.parent
 RUN_SECONDS = 900  # same bound as the smol machine's TTL
 KEPT = (EVENTS, "pantry.jsonl", "run.json")  # files kept from each run
+FEEDBACK = {"just_right", "too_much", "ran_out"}
 
 
 class BridgeError(Exception):
@@ -164,6 +165,8 @@ class Run:
         self.replies: list[dict] = []
         self.lock = threading.Lock()
         self.deadline = time.monotonic() + RUN_SECONDS
+        self.ended = False  # the worker reported "finished"; the run is being wrapped up
+        self.feedback: dict | None = None
 
     # -- driven by the run's own thread -------------------------------------
 
@@ -173,14 +176,14 @@ class Run:
             with self.lock:
                 if self.state == "starting":
                     self.state = "running"
-            while self.state == "running":
+            while self.state == "running" and not self.ended:
                 self._collect()
-                if self.state != "running":
+                if self.state != "running" or self.ended:
                     break
                 died = self.transport.exited()
                 if died:
                     self._collect()  # events written just before it died
-                    if self.state == "running":
+                    if self.state == "running" and not self.ended:
                         self._end("failed", died)
                 elif time.monotonic() > self.deadline:
                     self._end("failed", f"no result after {RUN_SECONDS} seconds")
@@ -189,9 +192,17 @@ class Run:
         except Exception as exc:
             self._end("failed", f"{type(exc).__name__}: {exc}")
         finally:
-            self.transport.close()
-            if self.finished_event() is not None:
-                self.on_finish(self)
+            # Wrap up before the run reports "finished": results home, machine deleted,
+            # pantry memory saved. Otherwise the next run could start without the memory.
+            try:
+                self.transport.close()
+                if self.finished_event() is not None:
+                    self.on_finish(self)
+            except Exception as exc:
+                self._end("failed", f"{type(exc).__name__}: {exc}")
+            with self.lock:
+                if self.state == "running" and self.ended:
+                    self.state = "finished"
 
     def _note(self, text: str) -> None:
         self.note = text
@@ -206,8 +217,9 @@ class Run:
                     break
                 self.events.append(event)
                 self.note = event["type"]
-                if event["type"] == "finished" and self.state == "running":
-                    self.state = "finished"
+                if event["type"] == "finished":
+                    self.ended = True
+                    self.note = "Wrapping up"
 
     def _end(self, state: str, error: str | None = None) -> None:
         with self.lock:
@@ -243,6 +255,21 @@ class Run:
 
     def cancel(self) -> None:
         self._end("cancelled", "cancelled from the UI")
+
+    def summary(self) -> dict:
+        """What a list of runs needs: how it ended and the numbers the evals score."""
+        done = (self.finished_event() or {}).get("data", {})
+        order = done.get("order") or {}
+        return {
+            "id": self.id, "state": self.state, "created": self.created, "args": self.args,
+            "result": done.get("status"), "blocker": done.get("blocker"),
+            "questions": len(done.get("asked", [])) if done else None,
+            "changed_meals": done.get("changed_meals"),
+            "total_cents": order.get("total_cents"), "order_id": order.get("order_id"),
+            "pantry_events_added": done.get("events_added"),
+            "trace_id": done.get("trace_id"), "steps": len(self.events),
+            "feedback": self.feedback,
+        }
 
     def view(self, after: int = 0) -> dict:
         with self.lock:
@@ -324,9 +351,23 @@ class Runs:
         return run
 
     def list(self) -> list[dict]:
-        return [{k: v for k, v in r.view(after=10**9).items() if k != "events"}
-                | {"result": (r.finished_event() or {}).get("data", {}).get("status")}
-                for r in sorted(self.runs.values(), key=lambda r: r.created, reverse=True)]
+        return [r.summary() for r in sorted(self.runs.values(), key=lambda r: r.id, reverse=True)]
+
+    def save_feedback(self, run: Run, body: dict) -> dict:
+        """Order-level feedback on quantity (#19). Stored with the run for #10 to read."""
+        amount = body.get("amount")
+        if amount not in FEEDBACK:
+            raise BridgeError(f"amount must be one of {sorted(FEEDBACK)}")
+        note = body.get("note") or ""
+        if not isinstance(note, str) or len(note) > 500:
+            raise BridgeError("note must be text of at most 500 characters")
+        if run.finished_event() is None:
+            raise BridgeError("feedback is for a run that has finished", 409)
+        run.feedback = {"amount": amount, "note": note.strip()}
+        target = self.output / run.id / "out"
+        target.mkdir(parents=True, exist_ok=True)
+        (target / "feedback.json").write_text(json.dumps(run.feedback) + "\n", encoding="utf-8")
+        return run.feedback
 
     def shutdown(self, timeout: float = 30) -> None:
         """Cancel anything still running and wait for its machine to be deleted."""

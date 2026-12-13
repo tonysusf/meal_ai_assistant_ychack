@@ -134,7 +134,8 @@ def test_cart_approval_must_name_the_cart_shown(tmp_path):
 # ---- runs through the HTTP API ---------------------------------------------------
 
 @pytest.fixture
-def api(tmp_path):
+def api(tmp_path, monkeypatch):
+    monkeypatch.delenv("TRACEROOT_API_KEY", raising=False)
     server = make_server("127.0.0.1", 0, tmp_path, local=True)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{server.server_port}"
@@ -182,6 +183,7 @@ APPROVE = {
 def test_full_run_through_the_api_then_memory_stops_the_question(api):
     status, config = api("GET", "/api/config")
     assert status == 200 and config["mode"] == "local"
+    assert config["traceroot_url"] is None  # tracing is off without a key; the UI says so
     assert "memory_demo" in [s["id"] for s in config["scenarios"]]
 
     status, run = api("POST", "/api/runs", {"scenario": "memory_demo"})
@@ -203,6 +205,15 @@ def test_full_run_through_the_api_then_memory_stops_the_question(api):
     _, events2 = play(api, run2["id"], APPROVE)
     assert "question" not in [e["type"] for e in events2]
     assert events2[0]["data"]["memory"] is True and events2[-1]["data"]["asked"] == []
+
+    # The run list carries what the UI compares between runs, and feedback is kept with the run.
+    _, listing = api("GET", "/api/runs")
+    newest, oldest = listing["runs"][0], listing["runs"][1]
+    assert (oldest["questions"], newest["questions"]) == (1, 0) and newest["order_id"]
+    assert api("POST", f"/api/runs/{run2['id']}/feedback", {"amount": "plenty"})[0] == 400
+    status, saved = api("POST", f"/api/runs/{run2['id']}/feedback", {"amount": "too_much", "note": " carrots "})
+    assert status == 200 and saved["feedback"] == {"amount": "too_much", "note": "carrots"}
+    assert api("GET", "/api/runs")[1]["runs"][0]["feedback"]["amount"] == "too_much"
 
     # Forgetting brings the question back.
     assert api("POST", "/api/memory/reset", {})[0] == 200
@@ -241,6 +252,7 @@ def test_api_refuses_bad_requests(api):
         assert time.monotonic() < deadline
         time.sleep(0.05)
     waiting = api("GET", f"/api/runs/{run['id']}")[1]["waiting"]
+    assert api("POST", f"/api/runs/{run['id']}/feedback", {"amount": "just_right"})[0] == 409  # not finished
     assert api("POST", f"/api/runs/{run['id']}/reply", {"reply_to": waiting + 1, "approved": True})[0] == 409
     assert api("POST", f"/api/runs/{run['id']}/reply", {"approved": True})[0] == 400
     assert api("POST", f"/api/runs/{run['id']}/reply", {"reply_to": waiting, "approved": True})[0] == 200
