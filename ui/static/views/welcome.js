@@ -23,6 +23,7 @@ let picking = null;  // which row's character library is open
 function load(data) {
   draft = {
     cap: data.cap_cents,
+    saved: !!data.saved,
     people: data.household.people.map((p) => ({
       ...p, kind: p.is_pet ? 'Pet' : p.kind || 'Adult',
       cant: [...(p.strict_restrictions || [])],
@@ -78,7 +79,7 @@ function nav(shell, view, next, label, extra = '') {
     const problem = view.querySelector('#problem');
     event.target.disabled = true;
     try {
-      if (dirty) { load(await api.saveHousehold(payload())); }
+      if (dirty || !draft.saved) { load(await api.saveHousehold(payload())); }  // a first pass saves even if nothing was changed
       shell.go(next);
     } catch (error) {
       event.target.disabled = false;

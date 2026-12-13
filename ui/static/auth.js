@@ -60,6 +60,18 @@ export function accountCard() {
   return card;
 }
 
+// A new user is sent to onboarding once per browser session: someone who came through the
+// sign-in screen (signed up, signed in or chose guest) and has no saved household yet.
+export async function needsOnboarding() {
+  if (!identity.client_id) return false;  // no sign-in screen on this server: nothing to follow
+  const key = `sous-onboarded-${identity.user?.account || 'guest'}`;
+  try {
+    if (sessionStorage.getItem(key)) return false;
+    sessionStorage.setItem(key, '1');
+  } catch { return false; }  // without storage we could not tell "already shown" from "new"
+  try { return !(await api.household('memory_demo')).saved; } catch { return false; }
+}
+
 export function signedIn() {
   return Boolean(identity.user);
 }
