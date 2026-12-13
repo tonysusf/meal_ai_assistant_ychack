@@ -130,6 +130,23 @@ class Review(BaseModel):
     fulfillment: str | None = None
 
 
+class ReviewSummary(BaseModel):
+    """Everything the user is agreeing to, read from the store's final checkout page."""
+    ready_to_place: bool  # place-order button present and a payment method selected
+    address: str | None = None
+    delivery: str | None = None
+    payment: str | None = None
+    fulfillment: str | None = None
+    item_count: int | None = None
+    items_cents: int | None = None
+    fees_cents: int | None = None
+    tip_cents: int | None = None
+    tax_cents: int | None = None
+    total_cents: int | None = None
+    blockers: list[str] = []
+    url: str | None = None
+
+
 class Confirmation(BaseModel):
     order_placed: bool
     order_id: str | None = None
@@ -191,6 +208,33 @@ def parse_summary(text: str) -> CartView:
         tip_cents=cents(tip.group(1)) if tip else None,
         tax_cents=cents(tax.group(1)) if tax else None,
         total_cents=cents(total.group(1)) if total else (cents(subtotal.group(1)) if subtotal else None),
+    )
+
+
+def parse_review(text: str) -> ReviewSummary:
+    """Read an Instacart-style final checkout page from its visible text."""
+    view = parse_summary(text)
+    blockers = []
+    address = re.search(r"Deliver to\n(?:Switch to pickup\n)?([^\n]+)", text)
+    pickup = re.search(r"Pick ?up (?:at|from)\n?([^\n]+)", text, flags=re.IGNORECASE)
+    payment = None
+    if re.search(r"Add a payment method", text):
+        blockers.append("no payment method on the account")
+    else:
+        m = re.search(r"Pay with\n(?:Edit\n)?\s*([^\n]+)", text)
+        payment = m.group(1).strip() if m else None
+    delivery = re.search(r"\n(Delivery|Arrives|Scheduled)[^\n]*\n([^\n]+)", text)
+    placeable = bool(re.search(r"\nPlace order", text, flags=re.IGNORECASE))
+    if not placeable:
+        blockers.append("no place-order button on the page")
+    return ReviewSummary(
+        ready_to_place=placeable and payment is not None,
+        address=(address or pickup).group(1).strip() if (address or pickup) else None,
+        delivery=" ".join(delivery.groups()) if delivery else None,
+        payment=payment, item_count=view.item_count or None,
+        items_cents=view.subtotal_cents, fees_cents=view.fees_cents,
+        tip_cents=view.tip_cents, tax_cents=view.tax_cents, total_cents=view.total_cents,
+        blockers=blockers,
     )
 
 
@@ -358,24 +402,41 @@ class NotteStore:
 
     # -- submit --
 
+    def review(self, quote: Quote, auth: Authorization) -> "ReviewSummary":
+        """Walk checkout to the final page and read what would be bought. Never places it."""
+        s = self.session
+        traced("go_to_review", "tool", act_until)(
+            s, f"go to checkout. Use {auth.fulfillment} and the saved address. Set the tip to exactly "
+               f"${quote.tip_cents / 100:.2f}. Set every item's replacement preference to 'Don't "
+               "replace' (refund instead), because a shopper's substitute could break a dietary "
+               "restriction or the budget. Choose the cheapest delivery time. Continue until the "
+               "final page that has the place-order button. Do NOT place the order. Do NOT add, "
+               "edit or type any payment details.")
+        if self.profile.summary_from_text:
+            text = str(s.evaluate_js("document.body.innerText"))
+            summary = traced("read_review", "span", parse_review)(text)
+        else:
+            r = traced("read_review", "tool", s.scrape)(response_format=Review, instructions=(
+                "Is this the final order review page with a place-order button? Read the order "
+                "total in cents and the fulfillment method."))
+            summary = ReviewSummary(ready_to_place=r.on_review_page, total_cents=r.total_cents,
+                                    fulfillment=r.fulfillment)
+        o = s.observe()
+        summary.url = o.metadata.url
+        self.review_screenshot = o.screenshot.bytes()
+        if summary.total_cents is not None and summary.total_cents > auth.max_charge_cents:
+            summary.blockers.append(f"total ${summary.total_cents / 100:.2f} is over the authorized "
+                                    f"${auth.max_charge_cents / 100:.2f}")
+        return summary
+
     def submit(self, quote: Quote, auth: Authorization) -> Order:
         s = self.session
         cart = traced("recheck_cart", "tool", self.read_totals)()
         if cart.total_cents is None or cart.total_cents > auth.max_charge_cents:
             return Order(total_cents=cart.total_cents or 0, status="failed")
-        traced("go_to_review", "tool", act_until)(
-            s, f"go to checkout and continue with {auth.fulfillment}, the saved address and the saved "
-               f"payment method. Set the tip to exactly ${quote.tip_cents / 100:.2f}. Set every item's replacement preference to "
-               "'Don't replace' (refund instead), because a shopper's substitute could break a dietary "
-               "restriction or the budget. Continue until the final review page with the "
-               "place-order button. Do NOT place the order.")
-        review = traced("read_review", "tool", s.scrape)(response_format=Review, instructions=(
-            "Is this the final order review page with a place-order button? Read the order total "
-            "in cents and the fulfillment method."))
-        if not review.on_review_page or review.total_cents is None:
-            return Order(total_cents=review.total_cents or 0, status="failed")
-        if review.total_cents > auth.max_charge_cents:
-            return Order(total_cents=review.total_cents, status="failed")  # price moved: stop
+        review = self.review(quote, auth)
+        if not review.ready_to_place or review.total_cents is None or review.blockers:
+            return Order(total_cents=review.total_cents or 0, status="failed")  # incl. price moved
         try:
             traced("place_order", "tool", s.act)("click the place order button", raise_on_failure=True)
         except Exception:

@@ -108,6 +108,23 @@ def show_cart(result: dict) -> None:
     if quote:
         log.print(f"  Total with fees, tax and reserve: ${total / 100:.2f}  "
                   f"(cap ${result['cap_cents'] / 100:.2f})")
+    review = result.get("review")
+    if review:
+        money = lambda c: "—" if c is None else f"${c / 100:.2f}"
+        log.print("")
+        log.print("=== You are about to buy (read from the store's final checkout page) ===")
+        log.print(f"  Store:     {result['authorization']['store']} ({result['authorization']['fulfillment']})")
+        log.print(f"  Address:   {review.get('address') or '—'}")
+        log.print(f"  Delivery:  {review.get('delivery') or '—'}")
+        log.print(f"  Payment:   {review.get('payment') or '—'}")
+        log.print(f"  Items ({review.get('item_count') or '?'}): {money(review.get('items_cents'))}   "
+                  f"fees {money(review.get('fees_cents'))}   tip {money(review.get('tip_cents'))}   "
+                  f"tax {money(review.get('tax_cents'))}")
+        log.print(f"  Store total now: {money(review.get('total_cents'))}   "
+                  f"hard cap: ${result['cap_cents'] / 100:.2f}")
+        log.print(f"  Place-order button reached: {'yes' if review.get('ready_to_place') else 'no'}")
+        for b in review.get("blockers") or []:
+            log.print(f"  BLOCKER: {b}")
 
 
 def approve_and_checkout(directory: Path, ns) -> Path:
@@ -118,6 +135,10 @@ def approve_and_checkout(directory: Path, ns) -> Path:
         log.print(f"Stopped: {result['status']} {result.get('blocker') or ''}")
         return directory
     auth = result["authorization"]
+    review = result.get("review")
+    if review and not review.get("ready_to_place"):
+        log.print("Stopped at the review page: not ready to place (see blockers). Nothing was ordered.")
+        return directory
     if ns.quote_only or not os.getenv("NOTTE_PROFILE_ID"):
         log.print("Cart built; stopping before checkout (quote only, or no logged-in profile).")
         return directory
@@ -204,7 +225,9 @@ def main() -> int:
     shop.add_argument("--store", default="instacart-safeway")
     shop.add_argument("--scenario", default="normal", help="pantry from fixtures/scenarios.json")
     shop.add_argument("--cap", type=float, help="hard cap in dollars (default from fixtures)")
-    shop.add_argument("--quote-only", action="store_true", help="build the real cart, then stop")
+    shop.add_argument("--quote-only", action="store_true",
+                      help="stop after showing the final review page; never ask to place the order")
+    shop.add_argument("--no-review", action="store_true", help="skip walking checkout to the review page")
     shop.add_argument("--answer", action="append", default=[], metavar="INGREDIENT=QTY",
                       help="answer to a pantry question, e.g. rice=0.75")
     ui = tasks.add_parser("ui", help="Demo UI and run bridge: start runs, watch steps, approve menu and cart")
@@ -234,7 +257,7 @@ def main() -> int:
 
     args = {"store_url": ns.store_url} if ns.task == "smoke" else {}
     if ns.task == "shop":
-        args = {"store": ns.store, "scenario": ns.scenario,
+        args = {"store": ns.store, "scenario": ns.scenario, "review": not ns.no_review,
                 "answers": {k: float(v) for k, v in (a.split("=", 1) for a in ns.answer)}}
         if ns.cap:
             args["cap_cents"] = round(ns.cap * 100)

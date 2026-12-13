@@ -29,6 +29,10 @@ class FakeSession:
         queue = self.pages[response_format]
         return queue.pop(0) if len(queue) > 1 else queue[0]
 
+    def observe(self):
+        return SimpleNamespace(metadata=SimpleNamespace(url="https://store/checkout"),
+                               screenshot=SimpleNamespace(bytes=lambda: b"jpg"))
+
     def act(self, instruction, raise_on_failure=None):
         self.acts.append(instruction)
         return SimpleNamespace(status="done")
@@ -179,3 +183,19 @@ def test_restriction_in_name_or_allergens_conflicts_even_for_whole_foods():
                Label: [Label(has_ingredient_or_allergen_info=False, single_whole_food=True, allergens=[])]})
     quote, _ = s.quote([RICE])
     assert quote.lines[0].label_status == LabelStatus.CONFLICTING
+
+
+def test_review_without_payment_is_not_ready():
+    view = shopping.parse_review("Checkout\nDeliver to\nSwitch to pickup\n12 6th Street, San Francisco, CA 94103\n"
+                                 + INSTACART_TEXT + "Continue\n")
+    assert view.address == "12 6th Street, San Francisco, CA 94103"
+    assert not view.ready_to_place and "no payment method on the account" in view.blockers
+    assert view.total_cents == 1952
+
+
+def test_review_ready_with_payment_and_place_button():
+    text = ("Checkout\nDeliver to\n12 6th Street\nPay with\nEdit\nVisa ending in 4242\n"
+            + INSTACART_TEXT.replace("Pay with\nAdd a payment method\n", "") + "Tip\n$2.00\nTotal\n$21.52\nPlace order\n")
+    view = shopping.parse_review(text)
+    assert view.ready_to_place and view.payment == "Visa ending in 4242"
+    assert (view.tip_cents, view.total_cents, view.blockers) == (200, 2152, [])

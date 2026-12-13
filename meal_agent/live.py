@@ -30,11 +30,19 @@ def shop(args: dict, out: Path) -> list[str]:
         result = agent.run_week(household, scope, recipes, store, ledger,
                                 scripted(args.get("answers", {})),
                                 label=f"live {store.name}", submit=False)
+        review, files = None, ["live_result.json"]
+        if args.get("review", True) and result.status == "awaiting_approval":
+            # Walk checkout to the final page and read it back. Never places the order.
+            review = store.review(result.quote, result.authorization)
+            (out / "review.jpg").write_bytes(store.review_screenshot)
+            files.append("review.jpg")
         session_id = store.session.session_id
-    data = result.model_dump(mode="json") | {"notte_session_id": session_id,
-                                             "cap_cents": scope.cap_cents}
+    data = result.model_dump(mode="json") | {
+        "notte_session_id": session_id, "cap_cents": scope.cap_cents,
+        "review": review.model_dump(mode="json") if review else None,
+    }
     (out / "live_result.json").write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-    return ["live_result.json"]
+    return files
 
 
 def checkout(args: dict, out: Path) -> list[str]:
