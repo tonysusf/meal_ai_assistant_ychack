@@ -16,7 +16,7 @@ from meal_agent.models import Household, WeekScope
 
 MAX_PEOPLE = 8
 # The character library in ui/static/characters.js.
-CHARACTERS = {"pear", "tomato", "carrot", "blueberry", "lemon", "avocado", "broccoli", "strawberry", "eggplant",
+CHARACTERS = {"pear", "tomato", "carrot", "blueberry", "lemon", "avocado", "broccoli", "strawberry", "eggplant", "plum",
               "mushroom", "corn", "onion", "dog", "cat", "fish", "bunny"}
 CAP_RANGE = (500, 100_000)  # cents
 

@@ -37,11 +37,10 @@ function overview(view, shell, { household, cap_cents }) {
   for (const [i, p] of people.entries()) {
     const link = document.createElement('a');
     link.href = '#/family/' + encodeURIComponent(p.id);
-    link.className = 'card family-member ' + color(p);
+    link.className = 'card family-member' + (p.is_pet ? ' pet' : '');
     const never = restrictions(p);
     const headline = never.length ? 'No ' + never.join(' or ') + ', ever' :
       p.nutrition_goals?.[0] || (p.likes?.length ? 'Loves ' + p.likes[0] : '');
-    link.style.background = tint(characterOf(p, i));
     link.append(portrait(p, i), html`<div class="stack">
       <h2 class="display">${esc(name(p))}</h2>
       <p class="small">${esc(p.about)}</p>
@@ -64,8 +63,7 @@ function detail(view, shell, p, index = 0) {
   shell.setTitle('Family');
   shell.setStatus('Profile');
   const header = document.createElement('div');
-  header.className = 'family-hero ' + color(p);
-  header.style.background = tint(characterOf(p, index));
+  header.className = 'family-hero';
   header.append(html`<a href="#/family">‹ Family</a>`, portrait(p, index),
     html`<div class="stack"><h2 class="display big">${esc(name(p))}</h2><p>${esc(p.about)}</p></div>`);
   const never = restrictions(p);
