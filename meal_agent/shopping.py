@@ -80,7 +80,7 @@ INSTACART_SAFEWAY = StoreProfile(
     queries={
         "rice": "jasmine rice", "chicken": "boneless skinless chicken thighs",
         "broccoli": "broccoli crowns", "eggs": "large eggs dozen", "peas": "frozen peas",
-        "carrots": "carrots 1 lb", "lentils": "lentils", "onion": "yellow onion",
+        "carrots": "carrots 1 lb", "lentils": "dry lentils bag", "onion": "yellow onion",
         "spinach": "baby spinach", "soy_sauce": "soy sauce", "noodles": "rice noodles",
     },
 )
@@ -275,16 +275,22 @@ class NotteStore:
         product, packs = pick
         s.execute(type="goto", url=absolute(product.url, self.profile.search_url))
         label = s.scrape(response_format=Label, instructions=(
-            "Read this product's ingredients and allergen statements. Is there ingredient or "
-            "allergen info? Is it a single whole food (fresh produce, raw meat, eggs, plain rice "
-            "or lentils)? List the allergens it contains or may contain, lower case. "
-            f"For each of {self.restrictions}, if the page does not let you confirm it is "
-            "absent or present, list it under unclear_for."))
+            "Read this product's name, ingredients and allergen statements. "
+            "has_ingredient_or_allergen_info: does the page show an ingredient list or allergen "
+            "statement? single_whole_food: is this a single-ingredient food whose only ingredient "
+            "is the food itself, e.g. fresh produce, raw meat, eggs, plain dry rice, lentils or "
+            "beans, or plain frozen vegetables with no sauce or seasoning? List the allergens it "
+            "contains or may contain, lower case. "
+            f"For each of {self.restrictions}: if the product is not a single whole food and the "
+            "page does not confirm it is absent or present, list it under unclear_for."))
         # A single whole food (plain rice, an onion, eggs) is its own ingredient list, so it is
         # verified unless the label says it contains a restricted item. Anything else needs a
         # label that settles every restriction; otherwise it is "missing" and gets rejected
         # for restricted eaters by guardrails.unsafe_lines.
-        if label.single_whole_food or (label.has_ingredient_or_allergen_info and not label.unclear_for):
+        named = {r for r in self.restrictions if r in product.name.lower()}
+        if named or set(label.allergens) & set(self.restrictions):
+            status = LabelStatus.CONFLICTING
+        elif label.single_whole_food or (label.has_ingredient_or_allergen_info and not label.unclear_for):
             status = LabelStatus.VERIFIED
         else:
             status = LabelStatus.MISSING

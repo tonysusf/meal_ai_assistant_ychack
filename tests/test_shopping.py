@@ -170,3 +170,12 @@ def test_parse_instacart_summary_uses_sale_prices():
     view = shopping.parse_summary(INSTACART_TEXT)
     assert (view.item_count, view.subtotal_cents, view.fees_cents, view.total_cents) == (4, 1653, 299, 1952)
     assert view.tip_cents is None and view.tax_cents is None
+
+
+def test_restriction_in_name_or_allergens_conflicts_even_for_whole_foods():
+    s = store({CartView: [CartView(item_count=0, lines=[], total_cents=600)],
+               Candidates: [Candidates(items=[Candidate(name="Roasted Peanuts", url="/p", price_cents=600,
+                                                        package_qty=2, in_stock=True)])],
+               Label: [Label(has_ingredient_or_allergen_info=False, single_whole_food=True, allergens=[])]})
+    quote, _ = s.quote([RICE])
+    assert quote.lines[0].label_status == LabelStatus.CONFLICTING
