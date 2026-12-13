@@ -989,3 +989,22 @@ def test_if_openai_fails_or_talks_nonsense_the_chat_box_still_answers(api, monke
         monkeypatch.setattr(llm.urllib.request, "urlopen", FakeOpenAI(broken))
         status, found = api("GET", "/api/ideas?q=something+with+lentils&scenario=normal")
         assert status == 200 and found["match"]["recipe_id"] == "lentil_soup" and found["llm"] is None
+
+
+# ---- report card beside the app (ui/report.py) -------------------------------------------
+
+
+def test_the_report_card_states_only_what_is_true_on_this_server(api, monkeypatch):
+    for key in ("TRACEROOT_API_KEY", "NOTTE_API_KEY", "OPENAI_API_KEY"):
+        monkeypatch.delenv(key, raising=False)
+    status, card = api("GET", "/api/report?fresh=1")
+    assert status == 200
+    evals_ = card["evals"]
+    assert (evals_["before_passed"], evals_["after_passed"], evals_["total"]) == (1, 4, 4)
+    assert evals_["repeat_questions"] == {"memory off": 1, "memory on": 0}
+    assert evals_["cap_violations"] == 0 and (evals_["restriction_before"], evals_["restriction_after"]) == (1, 0)
+    assert evals_["trace_ids"] == []  # no key, so no trace is claimed
+    stack = card["stack"]
+    assert stack["traceroot"] is False and stack["traceroot_url"] is None and stack["notte"] is False
+    assert stack["openai"] is False and card["real_orders"] == []  # nothing real is claimed either
+    assert card["cap_cents"] == api("GET", "/api/config")[1]["cap_cents"]

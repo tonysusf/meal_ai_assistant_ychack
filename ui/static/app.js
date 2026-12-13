@@ -2,6 +2,7 @@
 // Each screen is a module in views/ exporting { title, status?, tab?, back?, render(view, shell) }.
 // render() fills the <main> element; it may return a cleanup function, called on leaving.
 import { initAuth, signIn, signedIn, signOut, needsSetup } from './auth.js';
+import { startReport } from './report.js';
 import * as chat from './views/chat.js';
 import * as eat from './views/eat.js';
 import * as family from './views/family.js';
@@ -77,6 +78,7 @@ async function openApp() {
 
 tabs.hidden = settingsLink.hidden = true;
 initAuth().then((prompt) => {
+  startReport();  // after the session is known, so it cannot race the first sign-in request
   if (prompt) signIn(view, openApp);
   else openApp();
 }).catch(() => {
