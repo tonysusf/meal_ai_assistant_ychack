@@ -58,7 +58,9 @@ uv run --locked main.py --local ui    # runs on your computer, no keys needed wi
 uv run --locked main.py ui            # each run in a smol cloud machine
 ```
 
-Then open http://127.0.0.1:8000. The server can approve an order, so it listens on
+Then open http://127.0.0.1:8000. It is a phone-width app with three tabs (Chat, Eat,
+Family) and settings behind the header icon; on a laptop, narrow the window or use
+the browser's device toolbar. The server can approve an order, so it listens on
 127.0.0.1 only unless you pass `--host`.
 
 A run pauses at three points and waits for the user: a pantry question, the menu
@@ -142,7 +144,8 @@ meal_agent/
 ui/
   runs.py              host side of the bridge: local and smol transports, replies, pantry memory (#24)
   server.py            HTTP API and static pages, standard library only (#24)
-  static/              the app screens (#16 onward)
+  static/              the app: index.html, style.css, app.js (shell and routing), api.js,
+                       and one module per screen in views/. Plain ES modules, no build step (#16)
 tests/                 offline tests
 ```
 
