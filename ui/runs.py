@@ -64,7 +64,8 @@ class LocalTransport:
                 cwd=self.directory, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                 stderr=worker_log,
                 env={k: v for k, v in os.environ.items()
-                     if k not in ("SESSION_SECRET", "NOTTE_PROFILE_ID", "NOTTE_VAULT_ID")},
+                     if k not in ("SESSION_SECRET", "NOTTE_PROFILE_ID", "NOTTE_VAULT_ID",
+                                  "DATABASE_URL", "DATABASE_URL_UNPOOLED")},
             )
 
     def read_events(self) -> str:

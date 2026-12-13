@@ -262,3 +262,36 @@ Keep the local server on loopback.
 On Vercel, each signed-in account's demo history is encrypted in a separate
 browser session cookie. Clearing cookies or changing the secret removes access
 to that history. There is no cross-device sync or live ordering on Vercel.
+
+### Neon Postgres and automatic migrations
+
+Each successful Google sign-in upserts one row in `public.google_users` by
+Google subject ID. The row also stores the Sous account ID, display name,
+verified email (nullable), creation time and most recent sign-in time.
+Existing sessions are recorded the next time the user signs in. Guests,
+Google tokens, cookies and meal data are excluded. Signing out ends the
+session and keeps the account row.
+
+Vercel runs `python -m migrations` during the Python build via `vercel.json`.
+Use the Neon integration's pooled `DATABASE_URL` for the app and its matching
+direct `DATABASE_URL_UNPOOLED` for migrations. The runner falls back to the
+pooled URL when the direct URL is absent. A missing production URL or failed
+migration stops the build. A preview without a database skips migrations.
+Give previews a separate Neon branch if they need persistence.
+
+Add each change as a new ordered SQL file under `migrations/`, for example
+`002_user_preferences.sql`. Never edit an applied migration. The runner
+records checksums in `public.sous_schema_migrations`, locks concurrent builds
+and commits pending files together. Use transaction-safe SQL and keep changes
+compatible with the previously deployed app, which can still be serving traffic.
+
+To migrate and test a linked development database without printing credentials:
+
+```sh
+uv sync --locked
+vercel env run -e development -- .venv/bin/python -m migrations
+vercel env run -e development -- env TEST_NEON=1 .venv/bin/python -m pytest tests/test_migrations.py -q
+```
+
+Local runs without a database keep the existing cookie-only login. With a
+database configured, a failed write returns HTTP 503 before issuing a session.

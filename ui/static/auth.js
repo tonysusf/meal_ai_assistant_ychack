@@ -76,7 +76,7 @@ export function signIn(view, proceed) {
     <div class="card">
       <div id="google-button">Loading Google sign-in…</div>
       <button class="button" id="guest">Try as guest</button>
-      <p class="small">Guest plans stay separate. Signing in won’t connect a grocery store or place an order.</p>
+      <p class="small">Sous saves your Google account ID, name, verified email and sign-in times. Guest plans stay separate.</p>
       <p role="alert" hidden></p>
     </div>
   </section>`);
