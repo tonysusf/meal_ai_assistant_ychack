@@ -21,6 +21,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from ui.meals import Kitchen, names_of
+from ui.connect import StoreLink
 from ui.household import HouseholdStore
 from ui.receipts import Receipts
 
@@ -302,6 +303,7 @@ class Runs:
         self.kitchen = Kitchen(self.memory)  # cooked meals and ratings (#22)
         self.receipts = Receipts(output)  # one per confirmed order (#26)
         self.home = HouseholdStore(self.memory)  # who we plan for, and the cap (#32)
+        self.link = StoreLink(self.memory)  # a real store account, connected from the app (#32)
 
     def _memory_file(self, scenario: str) -> Path:
         return self.memory / f"pantry_{scenario}.jsonl"

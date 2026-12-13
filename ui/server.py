@@ -13,6 +13,9 @@
     POST /api/memory/reset           forget pantry confirmations, cooked meals and ratings
     GET  /api/household              the household the app plans for (saved, else the demo fixture) and the cap
     POST /api/household              save it  {people: [...], cap_cents}  or  {reset: true}
+    GET  /api/store                  the real store account: idle | opening | waiting | connected | failed
+    POST /api/store/connect          open the store's sign-in in a live browser view on this computer
+    POST /api/store/cancel, /api/store/disconnect
     GET  /api/receipts               receipts for confirmed orders, total spent, time-saved estimate
     GET  /api/evals                  latest eval results.json, if any
 
@@ -51,6 +54,27 @@ def dispatch(runs: Runs, output: Path, method: str, parts: list[str], query: dic
     def response(payload, status=200):
         return payload, status
 
+    if parts[:1] == ["store"]:
+        from ui.connect import ConnectError
+
+        if runs.hosted:
+            raise BridgeError("connecting a real store is off in the hosted demo; run Sous on your computer", 403)
+        try:
+            if method == "GET" and parts == ["store"]:
+                return response(runs.link.view())
+            if method == "POST" and parts == ["store", "connect"]:
+                from meal_agent import interactive
+
+                return response(runs.link.start(read_json().get("store") or interactive.LIVE_STORE))
+            if method == "POST" and parts == ["store", "cancel"]:
+                read_json()
+                return response(runs.link.cancel())
+            if method == "POST" and parts == ["store", "disconnect"]:
+                read_json()
+                return response(runs.link.disconnect())
+        except ConnectError as exc:
+            raise BridgeError(str(exc), exc.status) from None
+        raise BridgeError("not found", 404)
     if parts == ["household"]:
         from meal_agent import interactive
         from ui.household import HouseholdError
