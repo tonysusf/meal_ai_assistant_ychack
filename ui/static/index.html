@@ -2,12 +2,46 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Meal agent</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#A8E05F">
+<title>Sous</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@700;800&family=DM+Sans:wght@400;500;700&display=swap">
+<link rel="stylesheet" href="/style.css">
 </head>
 <body>
-<h1>Meal agent run bridge</h1>
-<p>The API is up. The app screens arrive with issue #16; until then see <code>ui/server.py</code> for the endpoints.</p>
-<p><a href="/api/config">/api/config</a> · <a href="/api/runs">/api/runs</a></p>
+<div class="app">
+  <header class="top">
+    <a class="icon-button back" id="back" href="#/chat" aria-label="Back" hidden>
+      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M14 5l-7 7 7 7"/></svg>
+    </a>
+    <div class="avatar" id="avatar" aria-hidden="true">
+      <svg viewBox="0 0 40 40"><path class="bag" d="M7 14h26l-2.5 21h-21L7 14z"/><path class="handle" d="M14 14c0-10 12-10 12 0"/><circle cx="15.5" cy="22" r="1.8"/><circle cx="24.5" cy="22" r="1.8"/><path class="smile" d="M15 27c3 3 7 3 10 0"/></svg>
+    </div>
+    <div class="top-text">
+      <h1 id="title">Sous</h1>
+      <p id="status" aria-live="polite"></p>
+    </div>
+    <a class="icon-button" id="settings-link" href="#/settings" aria-label="Settings">
+      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.5"/><circle cx="8" cy="17" r="2.5"/></svg>
+    </a>
+  </header>
+
+  <main id="view" tabindex="-1"></main>
+
+  <nav class="tabs" aria-label="Main">
+    <a href="#/chat" data-tab="chat">
+      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4V5z"/></svg>Chat
+    </a>
+    <a href="#/eat" data-tab="eat">
+      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 3v6a2.5 2.5 0 0 0 5 0V3M8.5 3v18M17 21V3c-2.5 2-3 6-2 10h2"/></svg>Eat
+    </a>
+    <a href="#/family" data-tab="family">
+      <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="8" cy="9" r="3"/><circle cx="17" cy="10" r="2.5"/><path d="M2.5 19c.6-3 2.8-4.5 5.5-4.5s4.9 1.5 5.5 4.5M15 15c2.8-.4 5.4.9 6.5 4"/></svg>Family
+    </a>
+  </nav>
+</div>
+<noscript>This app needs JavaScript.</noscript>
+<script type="module" src="/app.js"></script>
 </body>
 </html>
