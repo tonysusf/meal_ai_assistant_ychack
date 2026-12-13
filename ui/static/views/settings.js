@@ -58,7 +58,7 @@ function spending({ receipts, spent_cents: spent, time_saved: saved }, config) {
           <summary>
             <span class="stack tight">
               <b>${esc(day(r.at))} · ${esc(time(r.at))}</b>
-              <span class="small">${items} item${items === 1 ? '' : 's'}${swaps ? `, ${swaps} swap${swaps === 1 ? '' : 's'}` : ''} · ${esc(r.live ? r.store || 'live store' : 'demo store')}</span>
+              <span class="small">${items} item${items === 1 ? '' : 's'}${swaps ? `, ${swaps} swap${swaps === 1 ? '' : 's'}` : ''} · ${esc(r.live ? r.store || 'live store' : `demo store${r.store ? `: ${r.store.replace(/-/g, ' ')}` : ''}`)}</span>
               <span class="meter" role="img" aria-label="${money(r.total_cents)} of the ${money(cap)} cap"><span style="width:${Math.min(100, Math.round((r.total_cents / cap) * 100))}%"></span></span>
             </span>
             <b>${money(r.total_cents)}</b>
@@ -177,6 +177,7 @@ function demoCard(config) {
       <label class="stack tight" for="store"><b>Store</b>
         <select id="store" class="select">
           <option value="fixture" ${demo.store === 'fixture' ? 'selected' : ''}>Demo store (offline, no real order)</option>
+          ${config.mode === 'vercel' ? '' : `<option value="compare" ${demo.store === 'compare' ? 'selected' : ''}>Compare two demo stores, pick the cheapest all-in</option>`}
           ${config.live.stores.map((s) => `<option value="${esc(s)}" ${s === demo.store ? 'selected' : ''} ${config.live.ready ? '' : 'disabled'}>Live: ${esc(s.replace(/-/g, ' '))}${config.live.ready ? '' : ' (needs a Notte key)'}</option>`).join('')}
         </select>
         <span class="small">${config.live.signed_in

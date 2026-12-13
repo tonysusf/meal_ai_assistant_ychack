@@ -119,6 +119,15 @@ stops before asking for approval if the final page isn't ready (for example no p
 method) or no store account is signed in (`NOTTE_PROFILE_ID`, from `main.py login`).
 Extra events: `browser` (with the Notte viewer link) and `review`.
 
+**Comparing stores.** In Settings, set Store to "Compare two demo stores". Each quote is
+then asked of both demo stores (`meal_agent/compare.py`); the agent gets the cheapest
+all-in cart (items plus that store's fees), and the cart card shows each store's total and
+what the choice saved. A store that is missing an item or offers a substitute loses to one
+that has the list as asked. Label checks, the cap and approval run on the chosen cart as
+usual, and the order only goes to the store the approval names. The second store is a
+fixture (`fixtures/catalog_second.json`: lower shelf prices, higher fee). Splitting a list
+across stores is not built. Extra event: `comparison`.
+
 Pantry confirmations are kept per scenario under `outputs/memory/`, so a second run of
 the same scenario does not ask again (the #13 demo, driven from the UI).
 

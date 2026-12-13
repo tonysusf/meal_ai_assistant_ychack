@@ -20,7 +20,7 @@ function begin() {
   said.length = 0;
   start({
     scenario: demo.scenario, contingency: demo.contingency,
-    ...(demo.store === 'fixture' ? { store: 'fixture' } : { store: 'live', live_store: demo.store }),
+    ...(demo.store === 'fixture' || demo.store === 'compare' ? { store: demo.store } : { store: 'live', live_store: demo.store }),
   });
 }
 
@@ -65,7 +65,8 @@ function starter(view, shell, redraw) {
   api.config().then((loaded) => {
     config = loaded;
     const situation = config.scenarios.find((s) => s.id === demo.scenario)?.title || demo.scenario;
-    const where = demo.store === 'fixture' ? 'demo store' : `LIVE at ${demo.store.replace(/-/g, ' ')}`;
+    const where = demo.store === 'fixture' ? 'demo store' : demo.store === 'compare' ? 'comparing two demo stores'
+      : `LIVE at ${demo.store.replace(/-/g, ' ')}`;
     notice.hidden = false;
     notice.textContent = `${situation}${demo.contingency ? '' : ', repair logic off'} · ${where} · hard cap ${money(config.cap_cents)}`;
   }).catch((error) => {

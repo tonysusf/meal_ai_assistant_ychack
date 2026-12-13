@@ -312,8 +312,8 @@ class Runs:
         store = body.get("store", "fixture")
         if scenario not in known:
             raise BridgeError(f"unknown scenario; choose one of {sorted(known)}")
-        if store not in ("fixture", "live"):
-            raise BridgeError('store must be "fixture" or "live"')
+        if store not in ("fixture", "compare", "live"):
+            raise BridgeError('store must be "fixture", "compare" or "live"')
         live_store = body.get("live_store", interactive.LIVE_STORE)
         if store == "live" and live_store not in interactive.live_stores():
             raise BridgeError(f"live_store must be one of {interactive.live_stores()}")

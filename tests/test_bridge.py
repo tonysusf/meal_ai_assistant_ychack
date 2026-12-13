@@ -565,3 +565,30 @@ def test_a_skipped_recipe_is_still_used_when_nothing_else_fits(tmp_path):
     # Every safe recipe was skipped, yet both dinners are still planned (and never the peanut one).
     planned = next(e for e in events if e["type"] == "plan")["data"]["plan"]["meals"]
     assert len(planned) == 2 and set(planned.values()) <= set(everything)
+
+
+# ---- price comparison from the app (#25) ----------------------------------------------
+
+
+def test_comparing_stores_shows_each_total_and_orders_from_the_cheapest(api):
+    assert api("POST", "/api/runs", {"scenario": "normal", "store": "corner shop"})[0] == 400
+    _, run = api("POST", "/api/runs", {"scenario": "normal", "store": "compare"})
+    view, events = play(api, run["id"], APPROVE)
+    types = [e["type"] for e in events]
+    assert view["state"] == "finished" and types.index("comparison") < types.index("quote") < types.index("cart_approval")
+    compared = next(e for e in events if e["type"] == "comparison")["data"]
+    assert [o["store"] for o in compared["options"]] == ["fixture-grocer", "corner-market"]
+    cheapest, other = compared["options"]
+    assert cheapest["total_cents"] < other["total_cents"] and other["items_cents"] < cheapest["items_cents"]
+    assert compared["saving_cents"] == other["total_cents"] - cheapest["total_cents"] > 0
+    done = events[-1]["data"]
+    assert done["status"] == "ordered" and done["authorization"]["store"] == "fixture-grocer"
+    assert done["order"]["total_cents"] == cheapest["total_cents"]
+
+    # Out of stock at the first store: the second has everything, so nothing is replanned.
+    _, run2 = api("POST", "/api/runs", {"scenario": "out_of_stock", "store": "compare"})
+    _, events2 = play(api, run2["id"], APPROVE)
+    done2 = events2[-1]["data"]
+    compared2 = next(e for e in events2 if e["type"] == "comparison")["data"]
+    assert compared2["reason"] == "the only store with everything on the list" and compared2["saving_cents"] is None
+    assert (done2["status"], done2["authorization"]["store"], done2["changed_meals"]) == ("ordered", "corner-market", [])

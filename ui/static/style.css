@@ -286,3 +286,9 @@ code { font-size: 13px; background: var(--ground); padding: 2px 6px; border-radi
 .receipt .num { text-align: right; white-space: nowrap; padding-right: 0; }
 .how { border-top: 1px solid var(--line); }
 .how summary { font-weight: 700; text-decoration: underline; }
+
+/* Price comparison on the cart (#25) */
+.compare { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: 10px; background: var(--card); }
+.compare table { font-size: 14px; }
+.compare .num { text-align: right; white-space: nowrap; padding-right: 0; }
+.compare .tag { background: var(--sky); }

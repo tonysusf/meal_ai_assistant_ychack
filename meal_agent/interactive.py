@@ -28,7 +28,9 @@ from meal_agent import agent, evals, planner
 from meal_agent.agent import RunResult, run_week
 from meal_agent.events import Mailbox, WaitTimeout
 from meal_agent.models import PantryItem
+from meal_agent.compare import BestPrice
 from meal_agent.pantry import Ledger
+from meal_agent.store import FixtureStore, Product
 
 PANTRY = "pantry.jsonl"
 LIVE_STORE = "instacart-safeway"
@@ -108,6 +110,13 @@ def _live(store_name: str, restrictions: set[str], go, box: Mailbox) -> RunResul
     return result.model_copy(update={"status": "ordered", "order": order})
 
 
+def second_store() -> FixtureStore:
+    """A second demo store: lower shelf prices, a higher fee."""
+    catalog = evals.load("catalog_second.json")
+    return FixtureStore(catalog["store"], {k: Product.model_validate(v) for k, v in catalog["products"].items()},
+                        catalog["fees_cents"])
+
+
 def scenario(spec: dict, scenario_id: str) -> dict:
     if scenario_id == "memory_demo":
         return {"id": "memory_demo", **spec["memory_demo"]}
@@ -159,7 +168,7 @@ def _run(args: dict, out: Path, box: Mailbox) -> None:
     box.emit(
         "started",
         scenario={"id": sc["id"], "title": sc["title"]},
-        store="live" if live else "fixture",
+        store="live" if live else args.get("store", "fixture"),
         contingency=bool(args.get("contingency", True)),
         memory=bool(carried),
         last_choice=[{"recipe_id": k, "name": names[k], "reason": v} for k, v in skipped.items()],
@@ -178,6 +187,10 @@ def _run(args: dict, out: Path, box: Mailbox) -> None:
     if live:
         restrictions = household.restrictions([p.id for p in household.people])
         result = _live(args.get("live_store", LIVE_STORE), restrictions, go, box)
+    elif args.get("store") == "compare":
+        # Two demo stores (#25). The scenario's catalog changes apply to the first one only,
+        # the way one real store runs out of something while another has it.
+        result = go(BestPrice([evals.make_store(sc.get("catalog")), second_store()], box.emit))
     else:
         result = go(evals.make_store(sc.get("catalog")))
 
