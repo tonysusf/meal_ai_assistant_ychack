@@ -269,7 +269,9 @@ class NotteStore:
             return Order(total_cents=cart.total_cents or 0, status="failed")
         traced("go_to_review", "tool", act_until)(
             s, f"go to checkout and continue with {auth.fulfillment}, the saved address and the saved "
-               "payment method, keeping the default tip, until the final review page with the "
+               "payment method, keeping the default tip. Set every item's replacement preference to "
+               "'Don't replace' (refund instead), because a shopper's substitute could break a dietary "
+               "restriction or the budget. Continue until the final review page with the "
                "place-order button. Do NOT place the order.")
         review = traced("read_review", "tool", s.scrape)(response_format=Review, instructions=(
             "Is this the final order review page with a place-order button? Read the order total "

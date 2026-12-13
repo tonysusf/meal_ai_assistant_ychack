@@ -111,8 +111,8 @@ def approve_and_checkout(directory: Path, ns) -> Path:
         log.print(f"Stopped: {result['status']} {result.get('blocker') or ''}")
         return directory
     auth = result["authorization"]
-    if not os.getenv("NOTTE_PROFILE_ID"):
-        log.print("Cart built. To place the order, set NOTTE_PROFILE_ID to a logged-in store profile.")
+    if ns.quote_only or not os.getenv("NOTTE_PROFILE_ID"):
+        log.print("Cart built; stopping before checkout (quote only, or no logged-in profile).")
         return directory
     log.print("")
     log.print(f"Authorize an order at {auth['store']} ({auth['fulfillment']}) for at most "
@@ -197,6 +197,7 @@ def main() -> int:
     shop.add_argument("--store", default="instacart-safeway")
     shop.add_argument("--scenario", default="normal", help="pantry from fixtures/scenarios.json")
     shop.add_argument("--cap", type=float, help="hard cap in dollars (default from fixtures)")
+    shop.add_argument("--quote-only", action="store_true", help="build the real cart, then stop")
     shop.add_argument("--answer", action="append", default=[], metavar="INGREDIENT=QTY",
                       help="answer to a pantry question, e.g. rice=0.75")
     ns = parser.parse_args()
