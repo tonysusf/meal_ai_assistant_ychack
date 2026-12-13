@@ -20,7 +20,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
-from ui.meals import Kitchen
+from ui.meals import Kitchen, names_of
 
 from meal_agent.events import EVENTS, REPLIES
 
@@ -326,7 +326,9 @@ class Runs:
             args["pantry"] = memory.read_text(encoding="utf-8").splitlines()
         # Meal memory: a recipe someone said to skip becomes the planner's last choice.
         if body.get("memory", True) is not False:
-            skips = self.kitchen.skips(scenario)
+            from meal_agent import evals
+
+            skips = self.kitchen.skips(scenario, names_of(evals.setup()[0]))
             if skips:
                 args["skip_recipes"] = skips
 
