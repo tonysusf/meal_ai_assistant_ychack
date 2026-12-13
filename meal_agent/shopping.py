@@ -24,6 +24,7 @@ from meal_agent.models import (
 from meal_agent.tracing import traced
 
 MAX_ACT_STEPS = 8
+MAX_LABEL_TRIES = 3  # products to check before giving up on an ingredient
 WEIGHT_CUSHION = 0.10  # reserve for items sold by weight
 
 # How to turn a package size into the unit our recipes use.
@@ -165,18 +166,21 @@ def act_until(session, instruction: str, steps: int = MAX_ACT_STEPS) -> str:
     return status
 
 
-def choose(candidates: list[Candidate], need: float) -> tuple[Candidate, int] | None:
-    """Cheapest in-stock option that covers the need with whole packages."""
+def ranked(candidates: list[Candidate], need: float) -> list[tuple[Candidate, int]]:
+    """In-stock options that cover the need with whole packages, cheapest first."""
     options = []
     for c in candidates:
         if c.in_stock is False or not c.url or not c.price_cents or not c.package_qty:
             continue
         packs = max(1, -(-need // c.package_qty))  # ceil
         options.append((int(packs) * c.price_cents, int(packs), c))
-    if not options:
-        return None
-    cost, packs, best = min(options, key=lambda o: (o[0], o[2].name))
-    return best, packs
+    return [(c, packs) for _, packs, c in sorted(options, key=lambda o: (o[0], o[2].name))]
+
+
+def choose(candidates: list[Candidate], need: float) -> tuple[Candidate, int] | None:
+    """Cheapest in-stock option that covers the need with whole packages."""
+    options = ranked(candidates, need)
+    return options[0] if options else None
 
 
 MONEY = r"(?:original price \$[\d,.]+, your price )?\$([\d,.]+)"
@@ -313,13 +317,34 @@ class NotteStore:
             f"price in cents, package size as shown, package quantity converted to {need.unit} "
             f"({CONVERSIONS.get(need.unit, '')}), whether it is in stock for {self.profile.fulfillment}, "
             f"and whether it is priced by weight."))
-        pick = choose(found.items, need.quantity)
-        if pick is None:
+        options = ranked(found.items, need.quantity)
+        if not options:
             return Issue(issue_code=IssueCode.OUT_OF_STOCK, affected_meal_ids=need.meal_ids,
                          ingredient=need.ingredient, proposed_fix="no in-stock product found; replan")
-        product, packs = pick
-        s.execute(type="goto", url=absolute(product.url, self.profile.search_url))
-        label = s.scrape(response_format=Label, instructions=(
+        # Try another verified product before giving up on the meal: up to 3, cheapest first.
+        # If none verifies, keep the cheapest with its real status; the agent rejects it.
+        tried = []
+        for product, packs in options[:MAX_LABEL_TRIES]:
+            status, label = traced(f"read_label {need.ingredient}", "tool", self.read_label)(product)
+            tried.append((product, packs, status, label))
+            if status == LabelStatus.VERIFIED or not self.restrictions:
+                break
+        else:
+            product, packs, status, label = tried[0]
+            s.execute(type="goto", url=absolute(product.url, self.profile.search_url))
+        traced("add_to_cart", "tool", self.add_to_cart)(packs)
+        return CartLine(
+            ingredient=need.ingredient, product=product.name,
+            package_size=product.package_size or "", quantity=packs,
+            price_cents=product.price_cents, in_stock=True, label_status=status,
+            by_weight=product.sold_by_weight, contains=label.allergens,
+            supplies=packs * product.package_qty,
+        )
+
+    def read_label(self, product: Candidate) -> tuple[LabelStatus, Label]:
+        """Open the product page and decide whether its label settles every restriction."""
+        self.session.execute(type="goto", url=absolute(product.url, self.profile.search_url))
+        label = self.session.scrape(response_format=Label, instructions=(
             "Read this product's name, ingredients and allergen statements. "
             "has_ingredient_or_allergen_info: does the page show an ingredient list or allergen "
             "statement? single_whole_food: is this a single-ingredient food whose only ingredient "
@@ -329,24 +354,15 @@ class NotteStore:
             f"For each of {self.restrictions}: if the product is not a single whole food and the "
             "page does not confirm it is absent or present, list it under unclear_for."))
         # A single whole food (plain rice, an onion, eggs) is its own ingredient list, so it is
-        # verified unless the label says it contains a restricted item. Anything else needs a
-        # label that settles every restriction; otherwise it is "missing" and gets rejected
-        # for restricted eaters by guardrails.unsafe_lines.
+        # verified unless it names a restricted item. Anything else needs a label that settles
+        # every restriction; otherwise it is "missing" and guardrails.unsafe_lines rejects it
+        # for restricted eaters. Cross-contact can't be checked where stores don't show it.
         named = {r for r in self.restrictions if r in product.name.lower()}
         if named or set(label.allergens) & set(self.restrictions):
-            status = LabelStatus.CONFLICTING
-        elif label.single_whole_food or (label.has_ingredient_or_allergen_info and not label.unclear_for):
-            status = LabelStatus.VERIFIED
-        else:
-            status = LabelStatus.MISSING
-        traced("add_to_cart", "tool", self.add_to_cart)(packs)
-        return CartLine(
-            ingredient=need.ingredient, product=product.name,
-            package_size=product.package_size or "", quantity=packs,
-            price_cents=product.price_cents, in_stock=True, label_status=status,
-            by_weight=product.sold_by_weight, contains=label.allergens,
-            supplies=packs * product.package_qty,
-        )
+            return LabelStatus.CONFLICTING, label
+        if label.single_whole_food or (label.has_ingredient_or_allergen_info and not label.unclear_for):
+            return LabelStatus.VERIFIED, label
+        return LabelStatus.MISSING, label
 
     def cart_count(self) -> int:
         return self.session.scrape(response_format=Badge, instructions=(

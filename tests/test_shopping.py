@@ -199,3 +199,15 @@ def test_review_ready_with_payment_and_place_button():
     view = shopping.parse_review(text)
     assert view.ready_to_place and view.payment == "Visa ending in 4242"
     assert (view.tip_cents, view.total_cents, view.blockers) == (200, 2152, [])
+
+
+def test_tries_next_product_when_first_label_is_unclear():
+    unclear = Label(has_ingredient_or_allergen_info=False, single_whole_food=False, allergens=[],
+                    unclear_for=["peanut"])
+    s = store({CartView: [CartView(item_count=0, lines=[], total_cents=700)],
+               Candidates: [Candidates(items=[
+                   Candidate(name="Canned Lentils 15oz", url="/canned", price_cents=299, package_qty=2, in_stock=True),
+                   Candidate(name="Dry Lentils 16oz", url="/dry", price_cents=349, package_qty=2.25, in_stock=True)])],
+               Label: [unclear, SAFE]})
+    quote, issues = s.quote([RICE])
+    assert quote.lines[0].product == "Dry Lentils 16oz" and quote.lines[0].label_status == LabelStatus.VERIFIED
