@@ -19,13 +19,16 @@ from ui.users import save_google_user
 # Web client IDs are public. Other deployments can override this in the environment.
 CLIENT_ID = "663218702502-mmael88qbh3alotdvj0j0noclckanqe0.apps.googleusercontent.com"
 SESSION = "sous_session"
+GUEST = "sous_guest"
+# Guest-only local demos must work without a configured login secret.
+_GUEST_SECRET = secrets.token_bytes(32)
 CHALLENGE = "sous_nonce"
 LIFETIME = 8 * 60 * 60
 NONCE_TTL = 600
 
 
 class Auth:
-    def __init__(self, cookies, *, secure):
+    def __init__(self, cookies, *, secure, isolate_guests=False):
         self.client_id = os.getenv("GOOGLE_CLIENT_ID", CLIENT_ID).strip()
         self.secret = os.getenv("SESSION_SECRET", "").encode()
         self.email_enabled = bool(os.getenv("DATABASE_URL") and len(self.secret) >= 32)
@@ -35,10 +38,17 @@ class Auth:
         self.headers = []
         self.user = self._read(SESSION, LIFETIME) if self.enabled else None
         self.account = self.user["account"] if self.user else "guest"
+        self.isolate_guests = isolate_guests
+        if isolate_guests and not self.user:
+            self.account = self._read(GUEST, LIFETIME)
+            if not self.account:
+                self.account = secrets.token_hex(32)
+                self._set(GUEST, self.account, LIFETIME)
 
     def _key(self, purpose):
         message = f"sous:v1:{self.client_id}:{purpose}".encode()
-        return hmac.digest(self.secret, message, hashlib.sha256)
+        key = _GUEST_SECRET if purpose == GUEST and len(self.secret) < 32 else self.secret
+        return hmac.digest(key, message, hashlib.sha256)
 
     def cipher(self, purpose):
         return Fernet(base64.urlsafe_b64encode(self._key(purpose)))
@@ -69,14 +79,19 @@ class Auth:
                 if not nonce:
                     nonce = secrets.token_urlsafe(32)
                     self._set(CHALLENGE, nonce, NONCE_TTL)
-            return {"user": self.user, "client_id": (self.client_id or None) if self.enabled else None,
+            info = {"user": self.user, "client_id": (self.client_id or None) if self.enabled else None,
                     "email_enabled": self.email_enabled, "nonce": nonce}
+            if self.isolate_guests and not self.user:
+                info["guest_account"] = self.account
+            return info
         if method != "POST" or parts not in (["google"], ["logout"], ["login"], ["register"]):
             raise BridgeError("not found", 404)
         scheme = "https" if self.secure else "http"
         if not host or origin != f"{scheme}://{host}":
             raise BridgeError("Sign in from the Sous app.", 403)
         if parts == ["logout"]:
+            if self.isolate_guests:
+                self._set(GUEST, None, 0)
             self._set(SESSION, None, 0)
             self._set(CHALLENGE, None, 0)
             return {"ok": True}
@@ -90,6 +105,8 @@ class Auth:
         else:
             user = authenticate(body.get("email"), body.get("password"), register=parts == ["register"])
         self._set(CHALLENGE, None, 0)
+        if self.isolate_guests:
+            self._set(GUEST, None, 0)
         self._set(SESSION, user, LIFETIME)
         return {"user": user}
 

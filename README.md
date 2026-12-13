@@ -26,7 +26,7 @@ cp -n .env.example .env   # fill in your keys; .env is gitignored
 | `TRACEROOT_API_KEY` | Optional. Turns on tracing. |
 | `TRACEROOT_HOST_URL` | Optional. Defaults to https://app.traceroot.ai. |
 | `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` | LLM for planning. |
-| `NOTTE_VIEWER` | Set to `1` to open Notte's live browser viewer. |
+| `NOTTE_VIEWER` | Set to `1` for the CLI viewer. The app shows viewer links only to the originating user. |
 
 ## Run
 
@@ -96,17 +96,17 @@ run exactly as before; the approvals are extra gates.
 | `POST /api/runs/<id>/cancel` | Stop a run |
 | `GET /api/runs/<id>/meals` | What an ordered run planned, with scaled quantities and cook-along steps (`ui/cooking.json`) |
 | `POST /api/runs/<id>/meals/<meal>/cooked` | Cooked and rated: `{ratings: {person: loved\|liked\|okay\|skip\|didnt_try}, leftovers, again, note, minutes}`. One record per meal in `memory/meals_<scenario>.jsonl`, for #10 |
-| `GET /api/household`, `POST /api/household` | The household the app plans for and its cap: people and pets, strict restrictions, likes, dislikes, `cap_cents`. Saved in `outputs/memory/household.json`; every run uses it. `{reset: true}` goes back to the demo fixture |
-| `GET /api/store`, `POST /api/store/connect` | Connect a real store account from the app: the same steps as `main.py login` (Notte profile, live browser view on this computer, the person signs in themselves). Saves only the profile ID, in `outputs/memory/store.json`. Needs `NOTTE_API_KEY`; refused in the hosted demo |
+| `GET /api/household`, `POST /api/household` | The household the app plans for and its cap: people and pets, strict restrictions, likes, dislikes, `cap_cents`. Saved in the user’s `memory/household.json`; every run uses it. `{reset: true}` goes back to the demo fixture |
+| `GET /api/store`, `POST /api/store/connect` | Start a private Notte session and choose **Open my private browser** to sign in. The user’s `memory/store.json` holds the profile ID, store, address and connection time. Requires `NOTTE_API_KEY` and a local UI server. |
 | `GET /api/ideas?q=`, `GET /api/ideas/pantry`, `POST /api/ideas/want` | Add a meal: the recipe a phrase matches (words against name, tags, ingredients; no LLM), as a card with who can eat it, what the pantry covers, what to buy and a demo-store price. "Add to the week" ranks it first in the next plan. Use what we have: recipes by how little they need bought |
-| `GET /api/receipts` | One receipt per confirmed order (lines, fees, total, approved maximum, cap; never payment details), total spent, and a time-saved estimate with its assumptions. Stored in `outputs/receipts/` |
+| `GET /api/receipts` | One receipt per confirmed order (lines, fees, total, approved maximum, cap; never payment details), total spent, and a time-saved estimate with its assumptions. Stored in each user’s `receipts/` directory |
 | `POST /api/memory/reset` | Forget pantry confirmations, cooked meals and ratings, so the next run starts fresh |
 | `GET /api/household?scenario=memory_demo` | Read-only Family profiles, up to five recent ratings per person (excluding “didn’t try”) and the order cap. Open `#/family` and tap a card for `#/family/<id>`. Dinner time and store-brand preferences are display only. |
 | `GET /api/config`, `GET /api/evals` | Scenarios, cap, the demo household, live-store status; latest eval `results.json` |
 
 Event types, in order of a normal run: `started`, `plan`, `question` → `answer`,
 `menu_approval` → `menu_decision`, `quote`, `repair` (then `plan` and `quote` again),
-`cart_approval` → `cart_decision`, `order`, `finished`. One run at a time.
+`cart_approval` → `cart_decision`, `order`, `finished`. One run at a time per user.
 
 Meal ratings feed the next run in one way: a recipe someone rated **skip** gets
 `Recipe.penalty` in `meal_agent/interactive.py`, so the planner ranks it last. It is a soft
@@ -120,7 +120,7 @@ anything, closes the browser, shows the cart and what the store's final page say
 waits. Only after Approve does it open a fresh browser session and check out. No browser
 is open while a person decides, and none is opened at all if the menu is declined. It
 stops before asking for approval if the final page isn't ready (for example no payment
-method) or no store account is signed in (`NOTTE_PROFILE_ID`, from `main.py login`).
+method) or this user has not connected a store in the app.
 Extra events: `browser` (with the Notte viewer link) and `review`.
 
 **Comparing stores.** In Settings, set Store to "Compare two demo stores". Each quote is
@@ -132,7 +132,7 @@ usual, and the order only goes to the store the approval names. The second store
 fixture (`fixtures/catalog_second.json`: lower shelf prices, higher fee). Splitting a list
 across stores is not built. Extra event: `comparison`.
 
-Pantry confirmations are kept per scenario under `outputs/memory/`, so a second run of
+Pantry confirmations are kept per scenario in each user’s `memory/` directory, so a second run of
 the same scenario does not ask again (the #13 demo, driven from the UI).
 
 ## Eval results
@@ -265,10 +265,23 @@ email verification flow. Both sign-in methods use the same session lifetime.
 
 The backend verifies the Google ID token and browser challenge, then sets an
 encrypted HttpOnly session cookie for eight hours. Signing out clears this
-browser's session. Guest data stays separate. Local accounts have their own
-directories under `outputs/accounts/` and must connect their own grocery store.
-The local guest still uses the computer's original data and store configuration.
-Keep the local server on loopback.
+browser's session. Guest data stays separate. Keep the local server on loopback.
+
+### Private Notte sessions
+
+The UI server isolates store connections, viewer links, live runs and local files
+for each signed-in account (`outputs/accounts/<id>/`) and guest browser
+(`outputs/guests/<id>/`). This applies to local and smol cloud workers.
+Each user connects their own store. The UI ignores the CLI profile, vault and
+automatic viewer settings. Existing shared data under `outputs/memory/` stays
+on disk and is never assigned to a guest.
+
+Guests share an identity across tabs in the same browser profile. API clients
+must retain cookies between requests. Clearing cookies, signing in or reaching
+the eight-hour limit ends access to the guest profile in that browser. Without
+a session secret, restarting the server also resets guest access. Guest output
+files remain on disk. Use separate browser profiles for different people on
+one machine. Signed-in users get their own saved store back on the next login.
 
 On Vercel, each signed-in account's demo history is encrypted in a separate
 browser session cookie. Clearing cookies or changing the secret removes access

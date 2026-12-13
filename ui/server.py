@@ -17,7 +17,7 @@
     GET  /api/household              the household the app plans for (saved, else the demo fixture) and the cap
     POST /api/household              save it  {people: [...], cap_cents}  or  {reset: true}
     GET  /api/store                  the real store account: idle | opening | waiting | connected | failed
-    POST /api/store/connect          open the store's sign-in in a live browser view on this computer
+    POST /api/store/connect          start a private store sign-in for the requesting browser
     POST /api/store/cancel, /api/store/disconnect
     GET  /api/receipts               receipts for confirmed orders, total spent, time-saved estimate
     GET  /api/evals                  latest eval results.json, if any
@@ -201,21 +201,20 @@ def dispatch(runs: Runs, output: Path, method: str, parts: list[str], query: dic
             return response({"ok": True})
     raise BridgeError("not found", 404)
 
-def make_handler(runs: Runs, output: Path):
+def make_handler(output: Path, local: bool, transport):
     accounts = {}
     lock = threading.Lock()
 
     def for_account(auth):
-        if not auth.user:
-            return runs
+        group = "accounts" if auth.user else "guests"
+        directory = output / group / auth.account
         with lock:
-            if auth.account not in accounts:
-                directory = output / "accounts" / auth.account
-                accounts[auth.account] = Runs(directory, runs.local, runs.transport, use_host_profile=False)
-            return accounts[auth.account]
+            if directory not in accounts:
+                accounts[directory] = Runs(directory, local, transport)
+            return accounts[directory]
 
     class Handler(BaseHTTPRequestHandler):
-        signed_in_runs = accounts
+        account_runs = accounts
         server_version = "MealAgentUI"
 
         def log_message(self, format, *args):  # keep the terminal for the launcher's own lines
@@ -260,7 +259,7 @@ def make_handler(runs: Runs, output: Path):
                     if method != "GET":
                         raise BridgeError("not found", 404)
                     return self.static(url.path)
-                auth = Auth(self.headers.get("Cookie"), secure=False)
+                auth = Auth(self.headers.get("Cookie"), secure=False, isolate_guests=True)
                 auth.check_account(self.headers.get("X-Sous-Account"))
                 if parts[1:2] == ["auth"]:
                     body = self.read_json() if method == "POST" else {}
@@ -268,7 +267,8 @@ def make_handler(runs: Runs, output: Path):
                                          host=self.headers.get("Host"))
                     return self.send_json(result, headers=auth.headers)
                 active = for_account(auth)
-                self.send_json(*dispatch(active, active.output, method, parts[1:], parse_qs(url.query), self.read_json))
+                self.send_json(*dispatch(active, active.output, method, parts[1:], parse_qs(url.query), self.read_json),
+                               headers=auth.headers)
             except BridgeError as exc:
                 self.send_json({"error": str(exc)}, exc.status)
             except Exception as exc:  # never drop the connection without an answer
@@ -301,10 +301,8 @@ def make_handler(runs: Runs, output: Path):
 
 def make_server(host: str, port: int, output: Path, local: bool, transport=None) -> ThreadingHTTPServer:
     output.mkdir(parents=True, exist_ok=True)
-    runs = Runs(output, local, transport)
-    server = ThreadingHTTPServer((host, port), make_handler(runs, output))
+    server = ThreadingHTTPServer((host, port), make_handler(output, local, transport))
     server.daemon_threads = True
-    server.runs = runs
     return server
 
 
@@ -319,7 +317,6 @@ def serve(host: str, port: int, output: Path, local: bool, say=print) -> None:
     except KeyboardInterrupt:
         say("Stopping")
     finally:
-        server.runs.shutdown()
-        for account in list(server.RequestHandlerClass.signed_in_runs.values()):
+        for account in list(server.RequestHandlerClass.account_runs.values()):
             account.shutdown()
         server.server_close()

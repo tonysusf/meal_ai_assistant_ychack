@@ -1,8 +1,8 @@
 """Connect a real store account from the app. Issue #32 (the Connect Instacart screen).
 
 The same steps as `main.py login`, started from the app instead of a terminal: create a
-Notte profile, open the store in a Notte browser, and open Notte's live view of it on
-this computer. The person signs in there themselves. The password or one-time code goes
+Notte profile, open the store in a Notte browser, and return the interactive link only to
+the requesting user. The person signs in there themselves. The password or one-time code goes
 from their keyboard into that browser; it never passes through this code, and nothing
 here can read it. We only ask the page whether an account is signed in.
 
@@ -29,18 +29,16 @@ class ConnectError(Exception):
 
 
 class StoreLink:
-    def __init__(self, memory: Path, *, use_host_profile=True):
-        self.use_host_profile = use_host_profile
+    def __init__(self, memory: Path):
         self.path = memory / "store.json"
         self.lock = threading.Lock()
         self.state = {"state": "idle"}
         self.thread: threading.Thread | None = None
 
     def profile_id(self):
-        saved = self.saved()
-        if saved:
-            return saved["profile_id"]
-        return os.getenv("NOTTE_PROFILE_ID") if self.use_host_profile else None
+        with self.lock:
+            saved = self.saved()
+            return saved["profile_id"] if saved else None
 
     def saved(self) -> dict | None:
         return json.loads(self.path.read_text(encoding="utf-8")) if self.path.exists() else None
@@ -50,15 +48,11 @@ class StoreLink:
             saved = self.saved() or {}
             return self.state | {
                 "ready": bool(os.getenv("NOTTE_API_KEY")),
-                "signed_in": bool(self.profile_id()),
+                "signed_in": bool(saved.get("profile_id")),
                 "store": self.state.get("store") or saved.get("store"),
                 "address": self.state.get("address") or saved.get("address"),
                 "connected_at": saved.get("at"),
             }
-
-    def _set(self, **changes) -> None:
-        with self.lock:
-            self.state = self.state | changes
 
     def start(self, store_name: str) -> dict:
         from meal_agent.shopping import PROFILES
@@ -68,18 +62,21 @@ class StoreLink:
         if not os.getenv("NOTTE_API_KEY"):
             raise ConnectError("connecting a store needs NOTTE_API_KEY on the computer running Sous", 409)
         with self.lock:
-            if self.state["state"] in ("opening", "waiting"):
+            if self.thread and self.thread.is_alive():
                 raise ConnectError("a sign-in window is already open", 409)
             self.state = {"state": "opening", "store": store_name}
-        self.thread = threading.Thread(target=self._run, args=(store_name,), name="store-connect", daemon=True)
-        self.thread.start()
+            self.thread = threading.Thread(target=self._run, args=(store_name,), name="store-connect", daemon=True)
+            self.thread.start()
         return self.view()
 
     def _run(self, store_name: str) -> None:
         try:
             self._sign_in(store_name)
-        except Exception as exc:
-            self._set(state="failed", error=f"{type(exc).__name__}: {exc}")
+        except Exception:
+            # SDK errors can contain session links or credentials.
+            with self.lock:
+                if self.state["state"] != "idle":
+                    self.state = {"state": "failed", "error": "Could not connect to the store. Please try again."}
 
     def _sign_in(self, store_name: str) -> None:
         from notte_sdk import NotteClient
@@ -98,12 +95,15 @@ class StoreLink:
         with client.Session(profile={"id": created.profile_id, "persist": True},
                             max_duration_minutes=15, open_viewer=False) as session:
             session.execute(type="goto", url=profile.orders_url)
-            session.viewer_cdp()  # Notte's live, interactive view, opened on this computer
-            try:
-                viewer = session.status().viewer_url
-            except Exception:
-                viewer = None
-            self._set(state="waiting", viewer_url=viewer, session_id=session.session_id)
+            # viewer_cdp() opens a tab on the server machine. Send the same
+            # interactive URL to the owner instead of opening it on the host.
+            viewer = session.debug_info().debug_url
+            if not viewer.startswith("https://") or os.environ["NOTTE_API_KEY"] in viewer:
+                raise ConnectError("No private browser link available.")
+            with self.lock:
+                if self.state["state"] != "opening":
+                    return
+                self.state.update(state="waiting", viewer_url=viewer, session_id=session.session_id)
             deadline = time.monotonic() + WAIT_SECONDS
             while time.monotonic() < deadline:
                 time.sleep(POLL_SECONDS)
@@ -116,21 +116,29 @@ class StoreLink:
                 except Exception:
                     continue
                 if seen.signed_in:
-                    self._set(state="finishing", address=seen.address_or_zip)
+                    with self.lock:
+                        if self.state["state"] != "waiting":
+                            return
+                        self.state.update(state="finishing", address=seen.address_or_zip)
                     time.sleep(SETTLE_SECONDS)
                     break
             else:
-                self._set(state="failed", error="no sign-in was seen in 12 minutes; nothing was saved")
+                with self.lock:
+                    if self.state["state"] == "waiting":
+                        self.state = {"state": "failed", "error": "No sign-in seen in 12 minutes."}
                 return
-        saved = {"profile_id": created.profile_id, "store": store_name, "address": self.state.get("address"),
-                 "at": datetime.now(UTC).isoformat(timespec="seconds")}
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.path.write_text(json.dumps(saved, indent=2) + "\n", encoding="utf-8")
-        self._set(state="connected")
+        with self.lock:
+            if self.state["state"] != "finishing":
+                return
+            saved = {"profile_id": created.profile_id, "store": store_name, "address": self.state.get("address"),
+                     "at": datetime.now(UTC).isoformat(timespec="seconds")}
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            self.path.write_text(json.dumps(saved, indent=2) + "\n", encoding="utf-8")
+            self.state = {"state": "connected"}
 
     def cancel(self) -> dict:
         with self.lock:
-            if self.state["state"] in ("opening", "waiting"):
+            if self.state["state"] in ("opening", "waiting", "finishing"):
                 self.state = {"state": "idle"}
         return self.view()
 

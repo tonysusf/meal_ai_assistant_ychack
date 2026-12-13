@@ -2,7 +2,7 @@
 import re
 import threading
 from urllib.error import HTTPError
-from urllib.request import urlopen
+from urllib.request import HTTPCookieProcessor, build_opener
 
 import pytest
 
@@ -14,9 +14,11 @@ def get(tmp_path):
     server = make_server("127.0.0.1", 0, tmp_path, local=True)
     threading.Thread(target=server.serve_forever, daemon=True).start()
 
+    client = build_opener(HTTPCookieProcessor())
+
     def fetch(path):
         try:
-            with urlopen(f"http://127.0.0.1:{server.server_port}{path}", timeout=10) as response:
+            with client.open(f"http://127.0.0.1:{server.server_port}{path}", timeout=10) as response:
                 return response.status, response.headers.get_content_type(), response.read().decode()
         except HTTPError as error:
             return error.code, error.headers.get_content_type(), ""
@@ -84,8 +86,9 @@ def test_household_profiles_match_planner_and_scope(get):
 def test_family_shows_only_personal_ratings_in_selected_scenario(get, tmp_path):
     import json
 
-    memory = tmp_path / "memory"
-    memory.mkdir(exist_ok=True)
+    guest = json.loads(get("/api/auth/me")[2])["guest_account"]
+    memory = tmp_path / "guests" / guest / "memory"
+    memory.mkdir(parents=True, exist_ok=True)
     meal = {"at": "2026-12-13T12:00:00+00:00", "recipe": "Rice bowl",
             "ratings": {"p1": "liked", "p2": "didnt_try"}}
     (memory / "meals_memory_demo.jsonl").write_text(json.dumps(meal) + "\n")

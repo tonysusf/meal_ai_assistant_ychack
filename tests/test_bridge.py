@@ -8,7 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 from urllib.error import HTTPError
-from urllib.request import Request, urlopen
+from urllib.request import HTTPCookieProcessor, Request, build_opener
 
 import pytest
 import smol
@@ -140,18 +140,21 @@ def api(tmp_path, monkeypatch):
     threading.Thread(target=server.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{server.server_port}"
 
+    client = build_opener(HTTPCookieProcessor())
+
     def call(method, path, body=None, headers=None):
         data = None if body is None else json.dumps(body).encode()
         request = Request(base + path, data=data, method=method,
                           headers={"Content-Type": "application/json"} | (headers or {}))
         try:
-            with urlopen(request, timeout=10) as response:
+            with client.open(request, timeout=10) as response:
                 return response.status, json.loads(response.read())
         except HTTPError as error:
             return error.code, json.loads(error.read())
 
     yield call
-    server.runs.shutdown(5)
+    for runs in server.RequestHandlerClass.account_runs.values():
+        runs.shutdown(5)
     server.shutdown()
     server.server_close()
 
@@ -507,7 +510,7 @@ def test_cooking_a_meal_is_recorded_once_and_a_skip_changes_the_next_plan(api, t
     assert {u["ingredient"] for u in record["used"]} == {i["ingredient"] for i in second["ingredients"]}
     # The same meal cannot be recorded twice.
     assert api("POST", cooked, {"ratings": {}})[0] == 409
-    log = (tmp_path / "memory" / "meals_memory_demo.jsonl").read_text().splitlines()
+    log = next(tmp_path.glob("guests/*/memory/meals_memory_demo.jsonl")).read_text().splitlines()
     assert len(log) == 1 and json.loads(log[0])["id"] == f"meal:{run['id']}:dinner-2"
     assert api("GET", f"/api/runs/{run['id']}/meals")[1]["meals"][1]["cooked"]["leftovers"] == "some"
 
@@ -650,8 +653,8 @@ class FakeNotteSession:
     def execute(self, **step):
         FakeNotteSession.went_to = step["url"]
 
-    def viewer_cdp(self):
-        FakeNotteSession.viewer_opened = True
+    def debug_info(self):
+        return SimpleNamespace(debug_url=f"https://private.example/{self.session_id}")
 
     def status(self):
         return SimpleNamespace(viewer_url="https://viewer.example/sess-1")
@@ -694,15 +697,16 @@ def test_store_sign_in_from_the_app_saves_only_a_profile_reference(api, tmp_path
         time.sleep(0.05)
     _, link = api("GET", "/api/store")
     assert (link["state"], link["signed_in"], link["address"], link["store"]) == ("connected", True, "94103", "instacart-safeway")
-    assert FakeNotteSession.viewer_opened and FakeNotteSession.closed
+    assert FakeNotteSession.closed and "viewer_url" not in link
     assert FakeNotteSession.went_to.startswith("https://www.instacart.com/")
     assert FakeNotteSession.options["profile"] == {"id": "prof-123", "persist": True}
-    saved = json.loads((tmp_path / "memory" / "store.json").read_text())
+    store_path, = tmp_path.glob("guests/*/memory/store.json")
+    saved = json.loads(store_path.read_text())
     assert set(saved) == {"profile_id", "store", "address", "at"} and saved["profile_id"] == "prof-123"
     assert api("GET", "/api/config")[1]["live"]["signed_in"] is True
 
     _, link = api("POST", "/api/store/disconnect", {})
-    assert link["signed_in"] is False and not (tmp_path / "memory" / "store.json").exists()
+    assert link["signed_in"] is False and not store_path.exists()
 
 
 # ---- add a meal, use what we have (#31 level 2) ------------------------------------------
@@ -752,6 +756,7 @@ class HeldTransport:
         self.stop = False
 
     def start(self, request, note):
+        self.request = request
         HeldTransport.seen.append(request)
 
     def read_events(self):
@@ -774,7 +779,7 @@ def test_each_signed_in_user_shops_in_their_own_notte_profile_at_the_same_time(t
     HeldTransport.seen = []
     users = {}
     for name in ("ana", "ben", "cy"):
-        users[name] = Runs(tmp_path / "accounts" / name, local=True, transport=HeldTransport, use_host_profile=False)
+        users[name] = Runs(tmp_path / "accounts" / name, local=True, transport=HeldTransport)
     for name in ("ana", "ben"):  # cy never connected a store
         link = users[name].link
         link.path.parent.mkdir(parents=True)
@@ -797,3 +802,115 @@ def test_each_signed_in_user_shops_in_their_own_notte_profile_at_the_same_time(t
             run.transport.stop = True
         runs.shutdown(2)
     assert all(run.id for run in started.values())
+
+
+@pytest.mark.parametrize("local", [True, False])
+def test_private_notte_sessions_across_guests_and_accounts(tmp_path, monkeypatch, local):
+    """Run the HTTP bridge with real cookies, controlled Notte sessions and held workers."""
+    import itertools
+
+    import notte_sdk
+    import requests
+
+    from ui import auth, connect
+
+    monkeypatch.setenv("NOTTE_API_KEY", "test-key")
+    monkeypatch.setenv("NOTTE_PROFILE_ID", "host-profile")
+    monkeypatch.setenv("NOTTE_VAULT_ID", "host-vault")
+    monkeypatch.setenv("NOTTE_VIEWER", "1")
+    monkeypatch.setenv("SESSION_SECRET", "x" * 48)
+    monkeypatch.setenv("DATABASE_URL", "mock")
+    monkeypatch.setattr(auth, "authenticate", lambda email, *a, **kw: {"account": "a" * 64, "email": email})
+    monkeypatch.setattr(auth, "save_google_user", lambda *args: None)
+    monkeypatch.setattr(connect, "POLL_SECONDS", 0.02)
+    monkeypatch.setattr(connect, "SETTLE_SECONDS", 0)
+    ids = itertools.count()
+    connected = threading.Event()
+
+    class Session(FakeNotteSession):
+        def scrape(self, response_format, instructions):
+            return response_format(signed_in=connected.is_set(), address_or_zip=self.session_id)
+
+    class Client:
+        def __init__(self, **kwargs):
+            self.profiles = SimpleNamespace(create=lambda name: SimpleNamespace(profile_id=f"profile-{next(ids)}"))
+
+        def Session(self, profile, open_viewer, **kwargs):
+            assert profile["persist"] and not open_viewer
+            session = Session()
+            session.session_id = profile["id"]
+            return session
+
+    monkeypatch.setattr(notte_sdk, "NotteClient", Client)
+    HeldTransport.seen = []
+    server = make_server("127.0.0.1", 0, tmp_path, local=local, transport=HeldTransport)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    origin = f"http://127.0.0.1:{server.server_port}"
+    base = origin + "/api/"
+    users = [requests.Session() for _ in range(4)]
+
+    def wait_for_state(user, state):
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            link = user.get(base + "store", timeout=3).json()
+            if link["state"] == state:
+                return link
+            time.sleep(0.02)
+        pytest.fail(f"expected {state}, got {link}")
+
+    try:
+        for user in users:
+            user.headers["Origin"] = origin
+        guest, other, google, email = users
+        initial = [user.get(base + "auth/me").json() for user in users]
+        assert len({item["guest_account"] for item in initial}) == 4
+        monkeypatch.setattr(auth, "verify_oauth2_token", lambda *args: {"sub": "123", "nonce": initial[2]["nonce"]})
+        assert google.post(base + "auth/google", json={"credential": "test"}).ok
+        assert email.post(base + "auth/login", json={"email": "demo@example.org"}).ok
+        for user in users:
+            assert not user.get(base + "config").json()["live"]["signed_in"]
+            assert user.post(base + "store/connect", json={}).ok
+        links = [wait_for_state(user, "waiting") for user in users]
+        assert len({link["viewer_url"] for link in links}) == 4
+        for user, link in zip(users, links):
+            assert user.get(base + "store").json()["viewer_url"] == link["viewer_url"]
+        assert other.post(base + "store/cancel", json={}, headers={
+            "X-Sous-Account": initial[0]["guest_account"]}).status_code == 401
+        connected.set()
+        profiles_by_run = {}
+        for user, link in zip(users, links):
+            assert wait_for_state(user, "connected")["address"] == link["session_id"]
+            response = user.post(base + "runs", json={"store": "live"})
+            assert response.status_code == 201
+            run_id = response.json()["id"]
+            profiles_by_run[run_id] = link["session_id"]
+            assert all(peer.get(base + "runs/" + run_id).status_code == 404 for peer in users if peer != user)
+        deadline = time.monotonic() + 5
+        while len(HeldTransport.seen) < 4 and time.monotonic() < deadline:
+            time.sleep(0.02)
+        envs = [request["env"] for request in HeldTransport.seen]
+        assert sorted(env["NOTTE_PROFILE_ID"] for env in envs) == sorted(link["session_id"] for link in links)
+        assert all(not env["NOTTE_VAULT_ID"] and not env["NOTTE_VIEWER"] for env in envs)
+        for runs in server.RequestHandlerClass.account_runs.values():
+            run, = runs.runs.values()
+            assert run.transport.request["env"]["NOTTE_PROFILE_ID"] == profiles_by_run[run.id]
+        assert guest.post(base + "store/disconnect", json={}).ok
+        assert not guest.get(base + "store").json()["signed_in"]
+        assert other.get(base + "store").json()["signed_in"]
+        assert email.post(base + "auth/logout", json={}).ok
+        assert not email.get(base + "store").json()["signed_in"]
+        assert email.get(base + "auth/me").json()["guest_account"] != initial[3]["guest_account"]
+        other.cookies.clear()
+        other.cookies.set(auth.GUEST, initial[0]["guest_account"])
+        assert not other.get(base + "store").json()["signed_in"]
+        assert other.get(base + "runs").json()["runs"] == []
+    finally:
+        server.shutdown()
+        for runs in server.RequestHandlerClass.account_runs.values():
+            runs.link.cancel()
+            for run in runs.runs.values():
+                run.transport.stop = True
+            runs.shutdown(2)
+        server.server_close()
+        for user in users:
+            user.close()
