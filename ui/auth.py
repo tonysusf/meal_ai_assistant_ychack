@@ -1,4 +1,4 @@
-"""Google Identity Services popup sign-in for the local server and Vercel."""
+"""Google and email sign-in for the local server and Vercel."""
 import base64
 import hashlib
 import hmac
@@ -12,6 +12,7 @@ from google.auth.exceptions import GoogleAuthError, TransportError
 from google.auth.transport.requests import Request
 from google.oauth2.id_token import verify_oauth2_token
 
+from ui.passwords import authenticate
 from ui.runs import BridgeError
 from ui.users import save_google_user
 
@@ -27,7 +28,8 @@ class Auth:
     def __init__(self, cookies, *, secure):
         self.client_id = os.getenv("GOOGLE_CLIENT_ID", CLIENT_ID).strip()
         self.secret = os.getenv("SESSION_SECRET", "").encode()
-        self.enabled = bool(self.client_id and len(self.secret) >= 32)
+        self.email_enabled = bool(os.getenv("DATABASE_URL") and len(self.secret) >= 32)
+        self.enabled = self.email_enabled or bool(self.client_id and len(self.secret) >= 32)
         self.secure = secure
         self.cookies = SimpleCookie(cookies or "")
         self.headers = []
@@ -67,8 +69,9 @@ class Auth:
                 if not nonce:
                     nonce = secrets.token_urlsafe(32)
                     self._set(CHALLENGE, nonce, NONCE_TTL)
-            return {"user": self.user, "client_id": self.client_id if self.enabled else None, "nonce": nonce}
-        if method != "POST" or parts not in (["google"], ["logout"]):
+            return {"user": self.user, "client_id": (self.client_id or None) if self.enabled else None,
+                    "email_enabled": self.email_enabled, "nonce": nonce}
+        if method != "POST" or parts not in (["google"], ["logout"], ["login"], ["register"]):
             raise BridgeError("not found", 404)
         scheme = "https" if self.secure else "http"
         if not host or origin != f"{scheme}://{host}":
@@ -77,12 +80,20 @@ class Auth:
             self._set(SESSION, None, 0)
             self._set(CHALLENGE, None, 0)
             return {"ok": True}
-        if not self.enabled:
-            raise BridgeError("Google sign-in is not configured.", 503)
+        if not self.enabled or (parts == ["google"] and not self.client_id):
+            raise BridgeError("Sign-in is not configured.", 503)
         nonce = self._read(CHALLENGE, NONCE_TTL)
-        token = body.get("credential")
         if not nonce or self.user:
             raise BridgeError("Refresh the sign-in page and try again.", 403)
+        if parts == ["google"]:
+            user = self._google(body.get("credential"), nonce)
+        else:
+            user = authenticate(body.get("email"), body.get("password"), register=parts == ["register"])
+        self._set(CHALLENGE, None, 0)
+        self._set(SESSION, user, LIFETIME)
+        return {"user": user}
+
+    def _google(self, token, nonce):
         if not isinstance(token, str) or not token or len(token) > 16384:
             raise BridgeError("Missing or invalid Google credential.")
         try:
@@ -100,6 +111,4 @@ class Auth:
                 "name": claims.get("name", "")[:100],
                 "email": claims.get("email", "")[:254] if claims.get("email_verified") is True else ""}
         save_google_user(claims["sub"], user)
-        self._set(CHALLENGE, None, 0)
-        self._set(SESSION, user, LIFETIME)
-        return {"user": user}
+        return user

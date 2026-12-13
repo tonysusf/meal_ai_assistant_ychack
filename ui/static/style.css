@@ -323,3 +323,12 @@ label.setting > .row { flex-wrap: nowrap; flex-shrink: 0; font-weight: 700; }
 #google-button { min-height: 44px; display: grid; place-items: center; }
 .account .stack { min-width: 0; overflow-wrap: anywhere; }
 .account .chip { flex-shrink: 0; }
+
+.email-form { display: grid; gap: 12px; text-align: left; }
+.email-form label { font-weight: 700; }
+.email-form input {
+  width: 100%; min-width: 0; padding: 10px; font: 400 16px var(--body);
+  border: 1px solid var(--ink); border-radius: 8px;
+}
+.email-form [type=button] { background: none; border: none; text-decoration: underline; min-height: 44px; }
+.sign-in [role=alert] { color: #982038; }
