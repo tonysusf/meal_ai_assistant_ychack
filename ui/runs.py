@@ -63,6 +63,8 @@ class LocalTransport:
                 [sys.executable, str(ROOT / "worker.py"), "--request", str(request_file)],
                 cwd=self.directory, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                 stderr=worker_log,
+                env={k: v for k, v in os.environ.items()
+                     if k not in ("SESSION_SECRET", "NOTTE_PROFILE_ID", "NOTTE_VAULT_ID")},
             )
 
     def read_events(self) -> str:
@@ -293,7 +295,7 @@ class Runs:
 
     hosted = False
 
-    def __init__(self, output: Path, local: bool, transport=None):
+    def __init__(self, output: Path, local: bool, transport=None, *, use_host_profile=True):
         self.output = output
         self.local = local
         self.transport = transport or (LocalTransport if local else CloudTransport)
@@ -305,7 +307,7 @@ class Runs:
         self.receipts = Receipts(output)  # one per confirmed order (#26)
         self.wants = Wants(self.memory)  # recipes asked for with "Add to the week" (#31)
         self.home = HouseholdStore(self.memory)  # who we plan for, and the cap (#32)
-        self.link = StoreLink(self.memory)  # a real store account, connected from the app (#32)
+        self.link = StoreLink(self.memory, use_host_profile=use_host_profile)  # a real store account, connected from the app (#32)
 
     def _memory_file(self, scenario: str) -> Path:
         return self.memory / f"pantry_{scenario}.jsonl"
@@ -362,6 +364,8 @@ class Runs:
         import main as launcher
 
         env = {} if self.local else {k: os.environ[k] for k in launcher.GUEST_KEYS if os.getenv(k)}
+        env["NOTTE_PROFILE_ID"] = self.link.profile_id() or ""
+        env["NOTTE_VAULT_ID"] = (os.getenv("NOTTE_VAULT_ID") or "") if self.link.use_host_profile else ""
         request = {"task": "interactive", "args": args, "env": env}
         thread = threading.Thread(target=run.drive, args=(request,), name=f"run-{run_id}", daemon=True)
         self.threads.append(thread)

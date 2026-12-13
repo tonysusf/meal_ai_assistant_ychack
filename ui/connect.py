@@ -29,14 +29,18 @@ class ConnectError(Exception):
 
 
 class StoreLink:
-    def __init__(self, memory: Path):
+    def __init__(self, memory: Path, *, use_host_profile=True):
+        self.use_host_profile = use_host_profile
         self.path = memory / "store.json"
         self.lock = threading.Lock()
         self.state = {"state": "idle"}
         self.thread: threading.Thread | None = None
+
+    def profile_id(self):
         saved = self.saved()
-        if saved and not os.getenv("NOTTE_PROFILE_ID"):
-            os.environ["NOTTE_PROFILE_ID"] = saved["profile_id"]
+        if saved:
+            return saved["profile_id"]
+        return os.getenv("NOTTE_PROFILE_ID") if self.use_host_profile else None
 
     def saved(self) -> dict | None:
         return json.loads(self.path.read_text(encoding="utf-8")) if self.path.exists() else None
@@ -46,7 +50,7 @@ class StoreLink:
             saved = self.saved() or {}
             return self.state | {
                 "ready": bool(os.getenv("NOTTE_API_KEY")),
-                "signed_in": bool(os.getenv("NOTTE_PROFILE_ID")),
+                "signed_in": bool(self.profile_id()),
                 "store": self.state.get("store") or saved.get("store"),
                 "address": self.state.get("address") or saved.get("address"),
                 "connected_at": saved.get("at"),
@@ -122,7 +126,6 @@ class StoreLink:
                  "at": datetime.now(UTC).isoformat(timespec="seconds")}
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.path.write_text(json.dumps(saved, indent=2) + "\n", encoding="utf-8")
-        os.environ["NOTTE_PROFILE_ID"] = created.profile_id
         self._set(state="connected")
 
     def cancel(self) -> dict:
@@ -134,9 +137,6 @@ class StoreLink:
     def disconnect(self) -> dict:
         """Stop using the saved profile here. The store account itself is untouched."""
         with self.lock:
-            saved = self.saved()
-            if saved and os.environ.get("NOTTE_PROFILE_ID") == saved["profile_id"]:
-                del os.environ["NOTTE_PROFILE_ID"]
             if self.path.exists():
                 self.path.unlink()
             self.state = {"state": "idle"}

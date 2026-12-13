@@ -29,16 +29,18 @@ Replies by event type:
 
 This server can approve an order, so it listens on 127.0.0.1 unless told
 otherwise, takes JSON only, and refuses requests sent from another site.
-Standard library only: no new dependencies.
+Google sign-in is optional. The server is still intended for loopback use.
 """
 import json
 import mimetypes
 import os
+import threading
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+from ui.auth import Auth
 from ui.runs import BridgeError, Runs
 from ui.meals import MealError
 
@@ -149,7 +151,7 @@ def dispatch(runs: Runs, output: Path, method: str, parts: list[str], query: dic
             # signed-in store profile exists (needed to check out).
             "live": {"stores": [], "ready": False, "signed_in": False} if runs.hosted else {
                 "stores": interactive.live_stores(), "ready": bool(os.getenv("NOTTE_API_KEY")),
-                "signed_in": bool(os.getenv("NOTTE_PROFILE_ID"))},
+                "signed_in": bool(runs.link.profile_id())},
             # Where traces can be opened; null when tracing is off.
             "traceroot_url": (os.getenv("TRACEROOT_HOST_URL") or "https://app.traceroot.ai")
             if not runs.hosted and os.getenv("TRACEROOT_API_KEY") else None,
@@ -200,7 +202,20 @@ def dispatch(runs: Runs, output: Path, method: str, parts: list[str], query: dic
     raise BridgeError("not found", 404)
 
 def make_handler(runs: Runs, output: Path):
+    accounts = {}
+    lock = threading.Lock()
+
+    def for_account(auth):
+        if not auth.user:
+            return runs
+        with lock:
+            if auth.account not in accounts:
+                directory = output / "accounts" / auth.account
+                accounts[auth.account] = Runs(directory, runs.local, runs.transport, use_host_profile=False)
+            return accounts[auth.account]
+
     class Handler(BaseHTTPRequestHandler):
+        signed_in_runs = accounts
         server_version = "MealAgentUI"
 
         def log_message(self, format, *args):  # keep the terminal for the launcher's own lines
@@ -208,12 +223,14 @@ def make_handler(runs: Runs, output: Path):
 
         # -- helpers -----------------------------------------------------------
 
-        def send_json(self, payload, status: int = 200) -> None:
+        def send_json(self, payload, status: int = 200, headers=()) -> None:
             body = json.dumps(payload).encode()
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
+            for key, value in headers:
+                self.send_header(key, value)
             self.end_headers()
             self.wfile.write(body)
 
@@ -225,7 +242,7 @@ def make_handler(runs: Runs, output: Path):
             if origin and urlsplit(origin).netloc != self.headers.get("Host"):
                 raise BridgeError("cross-site requests are refused", 403)
             length = int(self.headers.get("Content-Length") or 0)
-            if length > MAX_BODY:
+            if not 0 <= length <= MAX_BODY:
                 raise BridgeError("request body too large", 413)
             try:
                 body = json.loads(self.rfile.read(length) or b"{}")
@@ -243,7 +260,15 @@ def make_handler(runs: Runs, output: Path):
                     if method != "GET":
                         raise BridgeError("not found", 404)
                     return self.static(url.path)
-                self.send_json(*dispatch(runs, output, method, parts[1:], parse_qs(url.query), self.read_json))
+                auth = Auth(self.headers.get("Cookie"), secure=False)
+                auth.check_account(self.headers.get("X-Sous-Account"))
+                if parts[1:2] == ["auth"]:
+                    body = self.read_json() if method == "POST" else {}
+                    result = auth.handle(method, parts[2:], body, origin=self.headers.get("Origin"),
+                                         host=self.headers.get("Host"))
+                    return self.send_json(result, headers=auth.headers)
+                active = for_account(auth)
+                self.send_json(*dispatch(active, active.output, method, parts[1:], parse_qs(url.query), self.read_json))
             except BridgeError as exc:
                 self.send_json({"error": str(exc)}, exc.status)
             except Exception as exc:  # never drop the connection without an answer
@@ -285,7 +310,8 @@ def make_server(host: str, port: int, output: Path, local: bool, transport=None)
 
 def serve(host: str, port: int, output: Path, local: bool, say=print) -> None:
     server = make_server(host, port, output, local)
-    say(f"Demo UI on http://{host}:{server.server_port}  (runs: {'this computer' if local else 'smol cloud'})")
+    display_host = "localhost" if host == "127.0.0.1" and Auth("", secure=False).enabled else host
+    say(f"Demo UI on http://{display_host}:{server.server_port}  (runs: {'this computer' if local else 'smol cloud'})")
     if host not in ("127.0.0.1", "localhost", "::1"):
         say("Warning: anyone who can reach this address can approve an order.")
     try:
@@ -294,4 +320,6 @@ def serve(host: str, port: int, output: Path, local: bool, say=print) -> None:
         say("Stopping")
     finally:
         server.runs.shutdown()
+        for account in list(server.RequestHandlerClass.signed_in_runs.values()):
+            account.shutdown()
         server.server_close()

@@ -317,3 +317,9 @@ label.setting > .row { flex-wrap: nowrap; flex-shrink: 0; font-weight: 700; }
 .option .character { width: 100%; height: auto; max-width: 44px; }
 .face .character { width: 40px; height: 40px; }
 .family-member .character, .family-hero .character { margin: 0 auto; }
+
+.sign-in { gap: 16px; padding: 0 4px; }
+.sign-in .card { gap: 14px; margin-top: 8px; text-align: center; }
+#google-button { min-height: 44px; display: grid; place-items: center; }
+.account .stack { min-width: 0; overflow-wrap: anywhere; }
+.account .chip { flex-shrink: 0; }

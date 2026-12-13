@@ -10,6 +10,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.parse import parse_qs, urlsplit
 
+from cryptography.fernet import InvalidToken
+
+from ui.auth import Auth
 from ui.hosted import DemoRuns
 from ui.runs import BridgeError
 from ui.server import MAX_BODY, STATIC, dispatch
@@ -17,12 +20,16 @@ from ui.server import MAX_BODY, STATIC, dispatch
 COOKIE = "sous_demo_v1"
 
 
-def read_actions(environ):
+def read_actions(environ, name, cipher):
     # This cookie is untrusted input, never an authorization or a store session.
     cookie = SimpleCookie(environ.get("HTTP_COOKIE", ""))
-    if COOKIE not in cookie or not cookie[COOKIE].value:
+    if name not in cookie or not cookie[name].value:
         return []
-    raw = base64.urlsafe_b64decode(cookie[COOKIE].value)
+    value = cookie[name].value
+    try:
+        raw = cipher.decrypt(value.encode()) if cipher else base64.urlsafe_b64decode(value)
+    except InvalidToken:
+        return []
     decoder = zlib.decompressobj()
     data = decoder.decompress(raw, MAX_BODY)
     if not decoder.eof:
@@ -34,6 +41,8 @@ def read_actions(environ):
 
 
 def api(environ, method, parts, headers):
+    auth = Auth(environ.get("HTTP_COOKIE"), secure=True)
+    auth.check_account(environ.get("HTTP_X_SOUS_ACCOUNT"))
     body = {}
     if method == "POST":
         origin = environ.get("HTTP_ORIGIN")
@@ -47,14 +56,23 @@ def api(environ, method, parts, headers):
         body = json.loads(environ["wsgi.input"].read(size) or b"{}")
         if not isinstance(body, dict):
             raise BridgeError("expected a JSON object")
-        if parts == ["memory", "reset"]:
-            headers.append(("Set-Cookie", f"{COOKIE}=; Path=/api; Max-Age=0; Secure; HttpOnly; SameSite=Lax"))
-            return {"ok": True}, 200
+    # Auth requests must never be saved in (or replayed from) the demo history.
+    if parts[:1] == ["auth"]:
+        result = auth.handle(method, parts[1:], body, origin=environ.get("HTTP_ORIGIN"),
+                             host=environ.get("HTTP_HOST"))
+        headers.extend(auth.headers)
+        return result, 200
+
+    name = COOKIE + "_" + auth.account[:24] if auth.user else COOKIE
+    cipher = auth.cipher("history:" + auth.account) if auth.user else None
+    if method == "POST" and parts == ["memory", "reset"]:
+        headers.append(("Set-Cookie", f"{name}=; Path=/api; Max-Age=0; Secure; HttpOnly; SameSite=Lax"))
+        return {"ok": True}, 200
 
     with TemporaryDirectory() as directory:
         output = Path(directory)
         runs = DemoRuns(output, local=True)
-        actions = [] if parts in (["config"], ["evals"]) else read_actions(environ)
+        actions = [] if parts == ["evals"] else read_actions(environ, name, cipher)
         for stamp, path, payload in actions:
             runs.now = stamp
             dispatch(runs, output, "POST", path, {}, lambda: payload)
@@ -63,10 +81,11 @@ def api(environ, method, parts, headers):
         if method == "POST":
             actions.append([runs.now, parts, body])
             data = json.dumps(actions, separators=(",", ":"), allow_nan=False).encode()
-            value = base64.urlsafe_b64encode(zlib.compress(data)).decode()
+            compressed = zlib.compress(data)
+            value = (cipher.encrypt(compressed) if cipher else base64.urlsafe_b64encode(compressed)).decode()
             if len(value) > 3700 or len(data) > MAX_BODY or len(actions) > 40:
                 raise BridgeError("Demo history full. Select Forget in Settings to start over.", 413)
-            headers.append(("Set-Cookie", f"{COOKIE}={value}; Path=/api; Secure; HttpOnly; SameSite=Lax"))
+            headers.append(("Set-Cookie", f"{name}={value}; Path=/api; Secure; HttpOnly; SameSite=Lax"))
         return result
 
 
