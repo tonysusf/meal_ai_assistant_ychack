@@ -57,7 +57,7 @@ function face(index, pet) {
 
 function frame(view, shell, step, heading, line, body) {
   shell.setStatus(step <= STEPS ? `${step} of ${STEPS}` : 'Connect your store');
-  shell.setBack(step === 1 ? 'family' : `welcome/${step - 1}`);
+  shell.setBack(step === 1 ? 'family' : step === 5 ? 'chat' : `welcome/${step - 1}`);
   shell.setBare(true);
   view.append(html`
     <div class="welcome">
@@ -236,7 +236,8 @@ function limits(view, shell, config) {
       <span class="label">What's in the pantry?</span>
       <p class="small">Nothing to fill in. Sous asks only when a plan depends on something it isn't sure you have, and remembers the answer.</p>
     </div>`);
-  nav(shell, view, 'welcome/5', 'Save. Next: connect Instacart');
+  // Connecting a store is asked for later, in the chat, once a menu is approved.
+  nav(shell, view, 'chat', 'Save and start planning');
   root.querySelector('#cap').addEventListener('input', (event) => {
     draft.cap = Math.round(Number(event.target.value) * 100) || 0;
     dirty = true;

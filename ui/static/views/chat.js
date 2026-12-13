@@ -3,6 +3,7 @@
 // live steps (#18), order result (#19). See thread.js.
 import { api, esc, html, money } from '../api.js';
 import { demo } from '../demo.js';
+import { authOn, createAccount, signedIn } from '../auth.js';
 import { clear, reply, resume, run, start, subscribe } from '../run.js';
 import { statusLine, thread } from '../thread.js';
 
@@ -165,6 +166,8 @@ function starter(view, shell, redraw) {
 
 export function render(view, shell) {
   household = null;  // look again each time Chat opens: it may just have been set up
+  extras.authOn = authOn();
+  extras.signedIn = signedIn();
   function draw() {
     shell.setStatus(statusLine(run));
     if (!run.state) {
@@ -214,6 +217,7 @@ export function render(view, shell) {
     else if ('newRun' in data) clear();
     else if ('say' in data) say(data.say, draw);
     else if ('want' in data) want(data.want, draw);
+    else if ('createAccount' in data) createAccount();
     else if ('drop' in data) { const i = said.findIndex((e) => e[0] === 'card' && e[1].recipe_id === data.drop); if (i >= 0) said.splice(i, 1); draw(); }
     else if ('amount' in data) {
       const note = view.querySelector('#feedback-note')?.value || '';

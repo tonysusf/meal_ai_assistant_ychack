@@ -189,6 +189,27 @@ function cartLine(line) {
   </li>`;
 }
 
+// ---- after the menu is approved: the moment to ask about real delivery ---------------
+// Nothing is asked for before this. A guest is offered an account, a signed-in person the
+// store connection. Either way this run carries on with the demo store.
+function deliverCard(config, extras) {
+  if (!config) return document.createDocumentFragment();
+  const connected = config.live?.signed_in;
+  const guest = extras.authOn && !extras.signedIn;
+  const action = connected ? '<a class="button primary grow" href="#/welcome/4">Choose where Sous shops</a>'
+    : guest ? '<button class="button primary grow" data-create-account>Create an account</button>'
+    : '<a class="button primary grow" href="#/welcome/5">Connect Instacart</a>';
+  return html`
+    <section class="card sky deliver" aria-label="Get this delivered">
+      <h2 class="display">Want this delivered?</h2>
+      <p>${connected ? 'Your Instacart is connected. Switch Sous to shop there and the next plan becomes a real order, after your approval.'
+        : guest ? 'To send a real order to your door, create an account, then connect your Instacart. Your guest household and this plan stay with the guest session.'
+        : 'Connect your Instacart and the next plan becomes a real order, after your approval and never past your cap.'}</p>
+      <p class="small">This plan is using the demo store. Nothing real is being bought.</p>
+      <div class="row">${action}</div>
+    </section>`;
+}
+
 // ---- #25: which store, and what the choice saved ----------------------------------
 
 function comparisonLine(data) {
@@ -373,6 +394,7 @@ export function thread(run, config, extras = {}) {
         nodes.push(planCard({ ...context, failed: null }, event, false, false));
         nodes.push(bubble('user', data.approved ? 'Menu approved' : 'Not this menu'));
         if (data.approved) nodes.push(step('Menu approved: building the cart at the store'));
+        if (data.approved && context.started?.store !== 'live') nodes.push(deliverCard(config, extras));
       }
     } else if (type === 'comparison') {
       context.comparison = data;
