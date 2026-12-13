@@ -1,0 +1,27 @@
+{
+  "chicken_rice_bowl": [
+    {"title": "Start the rice", "text": "Rinse {rice}. Add twice as much water, bring to a boil, then cover and turn to low.", "minutes": 15},
+    {"title": "Cut up", "text": "Cut {chicken} into bite-size pieces and {broccoli} into florets."},
+    {"title": "Cook the chicken", "text": "Hot pan, a little oil. Cook the chicken until browned and cooked through.", "minutes": 7},
+    {"title": "Add the broccoli", "text": "Add the broccoli and a splash of water. Cover until bright green and tender.", "minutes": 4},
+    {"title": "Sauce and serve", "text": "Stir in {soy_sauce}. Serve over the rice."}
+  ],
+  "veggie_fried_rice": [
+    {"title": "Cook the rice", "text": "Cook {rice} in twice as much water, covered, on low.", "minutes": 12},
+    {"title": "Chop and scramble", "text": "Dice {carrots}. Scramble {eggs} in a hot oiled pan, then set them aside."},
+    {"title": "Cook the vegetables", "text": "Same pan: the carrots first, then {peas}.", "minutes": 4},
+    {"title": "Fry the rice", "text": "Add the rice and {soy_sauce}. Stir over high heat, then fold the eggs back in.", "minutes": 3}
+  ],
+  "lentil_soup": [
+    {"title": "Chop", "text": "Dice {onion} and {carrots}."},
+    {"title": "Soften", "text": "Cook them in a pot with a little oil until soft.", "minutes": 5},
+    {"title": "Simmer", "text": "Add {lentils} and about four times as much water. Simmer until the lentils are tender.", "minutes": 25},
+    {"title": "Finish", "text": "Stir in {spinach} until wilted. Salt to taste.", "minutes": 2}
+  ],
+  "peanut_noodles": [
+    {"title": "Boil the noodles", "text": "Boil {noodles} until just tender. Drain, keeping a cup of the water.", "minutes": 8},
+    {"title": "Make the sauce", "text": "Whisk {peanut_butter} with a few spoonfuls of the hot water until smooth."},
+    {"title": "Carrots", "text": "Peel {carrots} into ribbons, or grate them."},
+    {"title": "Toss", "text": "Toss the noodles, sauce and carrots. Loosen with more water if needed."}
+  ]
+}

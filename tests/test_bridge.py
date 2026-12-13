@@ -455,3 +455,90 @@ def test_reply_outside_a_wait_is_refused(tmp_path):
     with pytest.raises(BridgeError):
         runs.get("missing")
     assert main.GUEST == "/tmp/app"  # FakeMachine maps this prefix
+
+
+# ---- Eat tab: cooked meals and ratings (#22) -----------------------------------------
+
+
+def test_cooking_a_meal_is_recorded_once_and_a_skip_changes_the_next_plan(api, tmp_path):
+    _, run = api("POST", "/api/runs", {"scenario": "memory_demo"})
+    _, events = play(api, run["id"], APPROVE)
+    plan = events[-1]["data"]["plan"]
+
+    status, eat = api("GET", f"/api/runs/{run['id']}/meals")
+    assert status == 200 and eat["ordered"] is True
+    assert [m["meal_id"] for m in eat["meals"]] == ["dinner-1", "dinner-2"]
+    first, second = eat["meals"]
+    assert first["recipe_id"] == plan["meals"]["dinner-1"] == "chicken_rice_bowl" and first["cooked"] is None
+    # Steps carry the scaled quantities, and nothing is left as a {placeholder}.
+    assert first["steps"] and not any("{" in s["text"] for m in eat["meals"] for s in m["steps"])
+    assert any(i["text"] in " ".join(s["text"] for s in first["steps"]) for i in first["ingredients"])
+
+    cooked = f"/api/runs/{run['id']}/meals/dinner-2/cooked"
+    assert api("POST", cooked, {"ratings": {"p1": "delicious"}})[0] == 400
+    assert api("POST", cooked, {"ratings": {"stranger": "loved"}})[0] == 400
+    assert api("POST", cooked, {"ratings": {}, "leftovers": "tons"})[0] == 400
+    assert api("POST", f"/api/runs/{run['id']}/meals/brunch-9/cooked", {})[0] == 404
+    status, saved = api("POST", cooked, {"ratings": {"p1": "loved", "p2": "didnt_try"}, "leftovers": "some",
+                                          "again": True, "note": " more salt ", "minutes": 41})
+    assert status == 200
+    record = saved["cooked"]
+    assert record["ratings"] == {"p1": "loved", "p2": "didnt_try"} and record["note"] == "more salt"
+    assert (record["planned_minutes"], record["actual_minutes"]) == (second["prep_minutes"], 41)
+    assert {u["ingredient"] for u in record["used"]} == {i["ingredient"] for i in second["ingredients"]}
+    # The same meal cannot be recorded twice.
+    assert api("POST", cooked, {"ratings": {}})[0] == 409
+    log = (tmp_path / "memory" / "meals_memory_demo.jsonl").read_text().splitlines()
+    assert len(log) == 1 and json.loads(log[0])["id"] == f"meal:{run['id']}:dinner-2"
+    assert api("GET", f"/api/runs/{run['id']}/meals")[1]["meals"][1]["cooked"]["leftovers"] == "some"
+
+    # "Didn't try" is not a dislike: the next plan is ranked as before.
+    _, run2 = api("POST", "/api/runs", {"scenario": "memory_demo"})
+    _, events2 = play(api, run2["id"], APPROVE)
+    assert events2[0]["data"]["last_choice"] == []
+    assert events2[-1]["data"]["plan"]["meals"]["dinner-1"] == "chicken_rice_bowl"
+
+    # A skip makes that recipe the last choice: the next week is planned without it, and still ordered.
+    assert api("POST", f"/api/runs/{run['id']}/meals/dinner-1/cooked", {"ratings": {"p1": "skip", "p2": "liked"}})[0] == 200
+    _, run3 = api("POST", "/api/runs", {"scenario": "memory_demo"})
+    _, events3 = play(api, run3["id"], APPROVE)
+    assert [(x["recipe_id"], x["reason"]) for x in events3[0]["data"]["last_choice"]] == [
+        ("chicken_rice_bowl", "P1 said skip last time")]
+    done = events3[-1]["data"]
+    assert done["status"] == "ordered" and "chicken_rice_bowl" not in done["plan"]["meals"].values()
+
+    # Forgetting clears meal memory too.
+    assert api("POST", "/api/memory/reset", {})[0] == 200
+    _, run4 = api("POST", "/api/runs", {"scenario": "memory_demo"})
+    _, events4 = play(api, run4["id"], APPROVE)
+    assert events4[0]["data"]["last_choice"] == []
+    assert events4[-1]["data"]["plan"]["meals"]["dinner-1"] == "chicken_rice_bowl"
+
+
+def test_a_run_that_ordered_nothing_has_nothing_to_cook(api):
+    _, run = api("POST", "/api/runs", {"scenario": "memory_demo"})
+    declined = APPROVE | {"cart_approval": lambda e: {"approved": False}}
+    play(api, run["id"], declined)
+    status, eat = api("GET", f"/api/runs/{run['id']}/meals")
+    assert status == 200 and eat["ordered"] is False
+    assert api("POST", f"/api/runs/{run['id']}/meals/dinner-1/cooked", {"ratings": {}})[0] == 409
+
+
+def test_a_skipped_recipe_is_still_used_when_nothing_else_fits(tmp_path):
+    from ui.meals import Kitchen
+
+    kitchen = Kitchen(tmp_path)
+    everything = ("chicken_rice_bowl", "veggie_fried_rice", "lentil_soup")
+    for recipe in everything:
+        with kitchen.meals_file("normal").open("a") as f:
+            f.write(json.dumps({"id": f"meal:r:{recipe}", "recipe_id": recipe, "ratings": {"p1": "skip"}}) + "\n")
+    skips = kitchen.skips("normal")
+    assert set(skips) == set(everything)
+    out = tmp_path / "out"
+    out.mkdir()
+    interactive.run({"scenario": "normal", "skip_recipes": skips | {"gone_recipe": "x"}, "wait_seconds": 0.2}, out)
+    events = read_events(out)
+    assert {x["recipe_id"] for x in events[0]["data"]["last_choice"]} == set(everything)
+    # Every safe recipe was skipped, yet both dinners are still planned (and never the peanut one).
+    planned = next(e for e in events if e["type"] == "plan")["data"]["plan"]["meals"]
+    assert len(planned) == 2 and set(planned.values()) <= set(everything)

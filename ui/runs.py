@@ -20,6 +20,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
+from ui.meals import Kitchen
+
 from meal_agent.events import EVENTS, REPLIES
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -293,6 +295,7 @@ class Runs:
         self.threads: list[threading.Thread] = []
         self.lock = threading.Lock()
         self.memory = output / "memory"
+        self.kitchen = Kitchen(self.memory)  # cooked meals and ratings (#22)
 
     def _memory_file(self, scenario: str) -> Path:
         return self.memory / f"pantry_{scenario}.jsonl"
@@ -321,6 +324,11 @@ class Runs:
         memory = self._memory_file(scenario)
         if body.get("memory", True) is not False and memory.exists():
             args["pantry"] = memory.read_text(encoding="utf-8").splitlines()
+        # Meal memory: a recipe someone said to skip becomes the planner's last choice.
+        if body.get("memory", True) is not False:
+            skips = self.kitchen.skips(scenario)
+            if skips:
+                args["skip_recipes"] = skips
 
         with self.lock:
             if any(r.state in ("starting", "running") for r in self.runs.values()):
@@ -384,3 +392,4 @@ class Runs:
         if self.memory.exists():
             for f in self.memory.glob("pantry_*.jsonl"):
                 f.unlink()
+        self.kitchen.forget()
