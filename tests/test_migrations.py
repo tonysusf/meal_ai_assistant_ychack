@@ -43,3 +43,30 @@ def test_migration_and_repeat_sign_in(monkeypatch, tmp_path):
             FROM public.google_users WHERE google_sub = %s
         """, (subject,)).fetchall()
         assert rows == [(user["account"], "Second", "second@example.org", True)]
+
+
+@pytest.mark.skipif(os.getenv("TEST_NEON") != "1", reason="requires a development database")
+def test_email_accounts(monkeypatch):
+    from ui.passwords import authenticate
+    from ui.runs import BridgeError
+
+    assert os.getenv("VERCEL_ENV") != "production"
+    with psycopg.connect(os.environ["DATABASE_URL"]) as conn, conn.transaction(force_rollback=True):
+        monkeypatch.setattr(psycopg, "connect", lambda *args, **kwargs: nullcontext(conn))
+        email = uuid4().hex + "@example.org"
+        password = uuid4().hex
+        user = authenticate(email.upper(), password, register=True)
+        assert user["email"] == email
+        digest, = conn.execute("SELECT password_hash FROM public.email_users WHERE email=%s", (email,)).fetchone()
+        assert digest.startswith("$argon2id$") and password not in digest
+        assert digest not in str(user)
+        with pytest.raises(BridgeError) as duplicate:
+            authenticate(email, uuid4().hex, register=True)
+        assert duplicate.value.status == 409
+        assert authenticate(email, password, register=False) == user
+        for attempt in [uuid4().hex] * 10 + [password]:
+            with pytest.raises(BridgeError) as failure:
+                authenticate(email, attempt, register=False)
+            assert failure.value.status == 401
+        conn.execute("UPDATE public.email_users SET window_start=now()-interval '16 minutes' WHERE email=%s", (email,))
+        assert authenticate(email, password, register=False) == user

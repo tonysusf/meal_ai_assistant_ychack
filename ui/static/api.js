@@ -20,6 +20,8 @@ async function call(method, path, body) {
 
 export const api = {
   me: () => call('GET', '/api/auth/me'),
+  email: (email, password, register) =>
+    call('POST', register ? '/api/auth/register' : '/api/auth/login', { email, password }),
   google: (credential) => call('POST', '/api/auth/google', { credential }),
   logout: () => call('POST', '/api/auth/logout', {}),
   store: () => call('GET', '/api/store'),

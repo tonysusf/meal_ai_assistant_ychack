@@ -134,7 +134,7 @@ def test_session_tamper_and_expiry(browser, configured, monkeypatch):
 
 def test_no_secret_keeps_guest_access(browser, monkeypatch):
     monkeypatch.delenv("SESSION_SECRET")
-    assert browser("auth/me") == {"user": None, "client_id": None, "nonce": None}
+    assert browser("auth/me") == {"user": None, "client_id": None, "email_enabled": False, "nonce": None}
     browser("auth/google", {}, status=503)
     assert browser("household")["household"]["people"]
 
@@ -202,3 +202,34 @@ def test_storage_failure_does_not_issue_session(browser, configured, monkeypatch
     assert "private" not in browser("auth/google", body, status=503)["error"]
     assert auth.SESSION not in browser.cookies
     assert browser("auth/me")["user"] is None
+
+
+def test_email_session_without_google(browser, configured, monkeypatch):
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "")
+    monkeypatch.setenv("DATABASE_URL", "test")
+    user = {"email": "test@example.org", "name": "Email account", "account": "a" * 64}
+    authenticate = Mock(return_value=user)
+    monkeypatch.setattr(auth, "authenticate", authenticate)
+    credentials = {"email": user["email"], "password": "a sample password"}
+    browser("auth/register", credentials, status=403)
+    assert browser("auth/me")["email_enabled"]
+    browser("auth/register", credentials, source="https://other.test", status=403)
+    authenticate.assert_not_called()
+    for action in ("register", "login"):
+        browser("auth/me")
+        assert browser("auth/" + action, credentials) == {"user": user}
+        authenticate.assert_called_with(user["email"], credentials["password"], register=action == "register")
+        assert browser("auth/me")["user"] == user
+        browser("auth/logout", {})
+        assert browser("auth/me")["user"] is None
+    configured.assert_not_called()
+
+
+def test_email_validation(browser, monkeypatch):
+    assert not browser("auth/me")["email_enabled"]
+    browser("auth/login", {}, status=503)
+    monkeypatch.setenv("DATABASE_URL", "test")
+    for email, password in [("bad", "a sample password"), ("a@example.org", "short"),
+                            ("a@example.org", "x" * 129), ("a@example.org", None)]:
+        browser("auth/register", {"email": email, "password": password}, status=400)
+    assert auth.SESSION not in browser.cookies

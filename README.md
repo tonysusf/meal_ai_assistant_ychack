@@ -236,7 +236,7 @@ from a browser session cookie containing demo choices, ratings and feedback.
 Use sample data only. The cookie is limited to 40 actions or 3.7 KB encoded.
 **Settings → Forget** clears hosted history. Use the local server for live shopping.
 
-### Google sign-in and guest access
+### Email, Google and guest access
 
 The public Google Web client ID is in `ui/auth.py`. Override it with
 `GOOGLE_CLIENT_ID` to use another client. In [Google Auth Platform](https://console.cloud.google.com/auth/clients),
@@ -246,11 +246,22 @@ The popup returns an ID token to the page. No Google client secret is needed.
 
 1. Generate a random secret with `python -c "import secrets; print(secrets.token_urlsafe(48))"`.
 2. Set `SESSION_SECRET` in your ignored `.env`. Use a separate secret in Vercel
-   environment variables and deploy manually. Keep the same secret across instances.
+   environment variables. Keep the same secret across instances.
    Missing or short secrets (under 32 bytes) leave the app in guest mode.
 3. Run `uv run --locked main.py --local ui` and open http://localhost:8000.
-   Choose **Continue with Google** or **Try as guest**. Use **Settings → Account**
-   to sign out or return to sign-in.
+   Choose **Sign in with email**, **Continue with Google** or **Try as guest**. Use **Sign out** in the header or under **Settings → Account**. Guests can return to sign-in from Settings.
+
+Email sign-in requires both a session secret and a migrated Postgres database.
+For local development, run the migrations below, then start the app with
+`vercel env run -e development -- .venv/bin/python main.py --local ui`.
+Use **Create an account** with a 15–128 character password. The app stores
+a normalized email, random account ID, Argon2id password hash, timestamps
+and failed attempt counters in `public.email_users`. Ten failed sign-ins block
+further attempts for the remainder of a 15-minute window.
+
+Email addresses are unverified usernames. Email accounts are independent
+of Google accounts with the same address. There is no password recovery or
+email verification flow. Both sign-in methods use the same session lifetime.
 
 The backend verifies the Google ID token and browser challenge, then sets an
 encrypted HttpOnly session cookie for eight hours. Signing out clears this
@@ -280,7 +291,7 @@ migration stops the build. A preview without a database skips migrations.
 Give previews a separate Neon branch if they need persistence.
 
 Add each change as a new ordered SQL file under `migrations/`, for example
-`002_user_preferences.sql`. Never edit an applied migration. The runner
+`003_user_preferences.sql`. Never edit an applied migration. The runner
 records checksums in `public.sous_schema_migrations`, locks concurrent builds
 and commits pending files together. Use transaction-safe SQL and keep changes
 compatible with the previously deployed app, which can still be serving traffic.
