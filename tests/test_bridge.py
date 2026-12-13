@@ -185,6 +185,9 @@ def test_full_run_through_the_api_then_memory_stops_the_question(api):
     assert status == 200 and config["mode"] == "local"
     assert config["traceroot_url"] is None  # tracing is off without a key; the UI says so
     assert "memory_demo" in [s["id"] for s in config["scenarios"]]
+    # Onboarding (#32) walks through the same household the runs plan for.
+    assert [p["id"] for p in config["household"]["people"]] == ["p1", "p2"]
+    assert config["household"]["people"][1]["strict_restrictions"] == ["peanut"]
 
     status, run = api("POST", "/api/runs", {"scenario": "memory_demo"})
     assert status == 201

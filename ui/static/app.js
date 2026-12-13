@@ -5,8 +5,9 @@ import * as chat from './views/chat.js';
 import * as eat from './views/eat.js';
 import * as family from './views/family.js';
 import * as settings from './views/settings.js';
+import * as welcome from './views/welcome.js';
 
-const routes = { chat, eat, family, settings };
+const routes = { chat, eat, family, settings, welcome };
 const view = document.getElementById('view');
 const dock = document.getElementById('dock');  // pinned above the tab bar; a screen may fill it
 const title = document.getElementById('title');
@@ -39,7 +40,7 @@ function show() {
   back.hidden = !screen.back;
   if (screen.back) back.href = `#/${screen.back}`;
   avatar.hidden = name !== 'chat';
-  settingsLink.hidden = name === 'settings';
+  settingsLink.hidden = name === 'settings' || name === 'welcome';
   for (const tab of document.querySelectorAll('.tabs a')) {
     if (tab.dataset.tab === (screen.tab || name)) tab.setAttribute('aria-current', 'page');
     else tab.removeAttribute('aria-current');
