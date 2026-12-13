@@ -9,6 +9,7 @@ export const title = 'Sous';
 export const status = 'Ready when you are';
 
 let scenario = 'memory_demo';
+let config = null;  // /api/config, loaded once
 
 function starter(view, shell) {
   view.append(html`
@@ -23,7 +24,8 @@ function starter(view, shell) {
     </div>`);
   const select = view.querySelector('#scenario');
   const notice = view.querySelector('#bridge');
-  api.config().then((config) => {
+  api.config().then((loaded) => {
+    config = loaded;
     select.append(...config.scenarios.map((s) => {
       const option = new Option(s.title, s.id, false, s.id === scenario);
       return option;
@@ -48,7 +50,7 @@ export function render(view, shell) {
       return;
     }
     const nearBottom = view.scrollHeight - view.scrollTop - view.clientHeight < 80;
-    view.replaceChildren(...thread(run));
+    view.replaceChildren(...thread(run, config));
     if (run.state === 'starting' || (run.state === 'running' && run.waiting == null)) {
       view.append(html`<div class="working" role="status">${esc(run.state === 'starting' ? run.note : 'Working…')}</div>`);
     } else if (run.state !== 'running') {
@@ -67,12 +69,14 @@ export function render(view, shell) {
     else if ('approveCart' in data) reply({ approved: true, cart_hash: data.approveCart });
     else if ('declineCart' in data) reply({ approved: false });
     else if ('newRun' in data) clear();
+    else if ('copy' in data) navigator.clipboard?.writeText(data.copy).then(() => { button.textContent = 'Copied'; });
   }
 
   view.addEventListener('click', onClick);
   const unsubscribe = subscribe(draw);
   draw();
   resume();
+  if (!config) api.config().then((loaded) => { config = loaded; if (run.state) draw(); }).catch(() => {});
   return () => {
     unsubscribe();
     view.removeEventListener('click', onClick);

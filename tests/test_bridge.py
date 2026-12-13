@@ -134,7 +134,8 @@ def test_cart_approval_must_name_the_cart_shown(tmp_path):
 # ---- runs through the HTTP API ---------------------------------------------------
 
 @pytest.fixture
-def api(tmp_path):
+def api(tmp_path, monkeypatch):
+    monkeypatch.delenv("TRACEROOT_API_KEY", raising=False)
     server = make_server("127.0.0.1", 0, tmp_path, local=True)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{server.server_port}"
@@ -182,6 +183,7 @@ APPROVE = {
 def test_full_run_through_the_api_then_memory_stops_the_question(api):
     status, config = api("GET", "/api/config")
     assert status == 200 and config["mode"] == "local"
+    assert config["traceroot_url"] is None  # tracing is off without a key; the UI says so
     assert "memory_demo" in [s["id"] for s in config["scenarios"]]
 
     status, run = api("POST", "/api/runs", {"scenario": "memory_demo"})
