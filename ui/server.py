@@ -1,0 +1,171 @@
+"""HTTP API for the demo UI, plus the static pages. Issue #24.
+
+    GET  /api/config                 scenarios, mode, cap
+    POST /api/runs                   start a run            {scenario, store, contingency, memory}
+    GET  /api/runs                   runs started from this server
+    GET  /api/runs/<id>?after=<seq>  state, the event being waited on, events after seq
+    POST /api/runs/<id>/reply        answer the waiting event  {reply_to, ...}
+    POST /api/runs/<id>/cancel
+    POST /api/memory/reset           forget pantry confirmations
+    GET  /api/evals                  latest eval results.json, if any
+
+Replies by event type:
+    question       {reply_to, quantity}             quantity null = "not sure"
+    menu_approval  {reply_to, approved: true}  or  {reply_to, change: [meal ids]}
+    cart_approval  {reply_to, approved: true, cart_hash}   the hash of the cart shown
+
+This server can approve an order, so it listens on 127.0.0.1 unless told
+otherwise, takes JSON only, and refuses requests sent from another site.
+Standard library only: no new dependencies.
+"""
+import json
+import mimetypes
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+from ui.runs import BridgeError, Runs
+
+STATIC = Path(__file__).resolve().parent / "static"
+MAX_BODY = 64 * 1024
+
+
+def latest_evals(output: Path) -> dict | None:
+    """The newest results.json written by `main.py eval`."""
+    found = sorted(output.glob("*/results.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+    return json.loads(found[0].read_text(encoding="utf-8")) if found else None
+
+
+def make_handler(runs: Runs, output: Path):
+    class Handler(BaseHTTPRequestHandler):
+        server_version = "MealAgentUI"
+
+        def log_message(self, format, *args):  # keep the terminal for the launcher's own lines
+            pass
+
+        # -- helpers -----------------------------------------------------------
+
+        def send_json(self, payload, status: int = 200) -> None:
+            body = json.dumps(payload).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def read_json(self) -> dict:
+            if self.headers.get("Content-Type", "").split(";")[0].strip() != "application/json":
+                raise BridgeError("send JSON with Content-Type: application/json", 415)
+            # A page on another site must not be able to start runs or approve a cart.
+            origin = self.headers.get("Origin")
+            if origin and urlsplit(origin).netloc != self.headers.get("Host"):
+                raise BridgeError("cross-site requests are refused", 403)
+            length = int(self.headers.get("Content-Length") or 0)
+            if length > MAX_BODY:
+                raise BridgeError("request body too large", 413)
+            try:
+                body = json.loads(self.rfile.read(length) or b"{}")
+            except ValueError:
+                raise BridgeError("body is not valid JSON") from None
+            if not isinstance(body, dict):
+                raise BridgeError("body must be a JSON object")
+            return body
+
+        def route(self, method: str) -> None:
+            url = urlsplit(self.path)
+            parts = [p for p in url.path.split("/") if p]
+            try:
+                if parts[:1] != ["api"]:
+                    if method != "GET":
+                        raise BridgeError("not found", 404)
+                    return self.static(url.path)
+                self.api(method, parts[1:], parse_qs(url.query))
+            except BridgeError as exc:
+                self.send_json({"error": str(exc)}, exc.status)
+            except Exception as exc:  # never drop the connection without an answer
+                self.send_json({"error": f"{type(exc).__name__}: {exc}"}, 500)
+
+        def do_GET(self):
+            self.route("GET")
+
+        def do_POST(self):
+            self.route("POST")
+
+        # -- API ---------------------------------------------------------------
+
+        def api(self, method: str, parts: list[str], query: dict) -> None:
+            if method == "GET" and parts == ["config"]:
+                from meal_agent import evals, interactive
+
+                _, _, scope, _ = evals.setup()
+                return self.send_json({"mode": "local" if runs.local else "smol cloud",
+                                       "scenarios": interactive.scenarios(), "cap_cents": scope.cap_cents})
+            if method == "GET" and parts == ["evals"]:
+                return self.send_json({"results": latest_evals(output)})
+            if parts == ["runs"]:
+                if method == "GET":
+                    return self.send_json({"runs": runs.list()})
+                return self.send_json(runs.start(self.read_json()).view(), HTTPStatus.CREATED)
+            if method == "POST" and parts == ["memory", "reset"]:
+                self.read_json()
+                runs.forget()
+                return self.send_json({"ok": True})
+            if len(parts) >= 2 and parts[0] == "runs":
+                run = runs.get(parts[1])
+                if method == "GET" and len(parts) == 2:
+                    try:
+                        after = int(query.get("after", ["0"])[0])
+                    except ValueError:
+                        raise BridgeError("after must be a number") from None
+                    return self.send_json(run.view(after))
+                if method == "POST" and parts[2:] == ["reply"]:
+                    run.reply(self.read_json())
+                    return self.send_json({"ok": True})
+                if method == "POST" and parts[2:] == ["cancel"]:
+                    self.read_json()
+                    run.cancel()
+                    return self.send_json({"ok": True})
+            raise BridgeError("not found", 404)
+
+        # -- static pages ------------------------------------------------------
+
+        def static(self, path: str) -> None:
+            target = (STATIC / path.lstrip("/")).resolve()
+            if target.is_dir():
+                target = target / "index.html"
+            if STATIC not in target.parents or not target.is_file():
+                raise BridgeError("not found", 404)
+            body = target.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", mimetypes.guess_type(target.name)[0] or "application/octet-stream")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
+    return Handler
+
+
+def make_server(host: str, port: int, output: Path, local: bool, transport=None) -> ThreadingHTTPServer:
+    output.mkdir(parents=True, exist_ok=True)
+    runs = Runs(output, local, transport)
+    server = ThreadingHTTPServer((host, port), make_handler(runs, output))
+    server.daemon_threads = True
+    server.runs = runs
+    return server
+
+
+def serve(host: str, port: int, output: Path, local: bool, say=print) -> None:
+    server = make_server(host, port, output, local)
+    say(f"Demo UI on http://{host}:{server.server_port}  (runs: {'this computer' if local else 'smol cloud'})")
+    if host not in ("127.0.0.1", "localhost", "::1"):
+        say("Warning: anyone who can reach this address can approve an order.")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        say("Stopping")
+    finally:
+        server.runs.shutdown()
+        server.server_close()

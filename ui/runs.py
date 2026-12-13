@@ -1,0 +1,342 @@
+"""Host side of the run bridge (#24): start an `interactive` run and talk to it.
+
+A run is the worker process plus its mailbox (see `meal_agent/events.py`):
+the worker appends events to `out/events.jsonl` and waits for replies in
+`out/replies.jsonl`. `LocalTransport` runs the worker on this computer;
+`CloudTransport` runs it in a smol machine and reaches the two files with
+`machine.read_file` / `machine.write_file`. Everything above the transport is
+the same in both modes.
+
+A reply is accepted only for an event that is waiting for one, and only once.
+"""
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+from contextlib import ExitStack
+from datetime import UTC, datetime
+from pathlib import Path
+from uuid import uuid4
+
+from meal_agent.events import EVENTS, REPLIES
+
+ROOT = Path(__file__).resolve().parent.parent
+RUN_SECONDS = 900  # same bound as the smol machine's TTL
+KEPT = (EVENTS, "pantry.jsonl", "run.json")  # files kept from each run
+
+
+class BridgeError(Exception):
+    """A request the bridge refuses. `status` is the HTTP status to answer with."""
+
+    def __init__(self, message: str, status: int = 400):
+        super().__init__(message)
+        self.status = status
+
+
+class LocalTransport:
+    """The worker as a subprocess on this computer; its mailbox is a folder on disk."""
+
+    poll_seconds = 0.2
+
+    def __init__(self, directory: Path):
+        self.out = directory / "out"
+        self.directory = directory
+        self.process: subprocess.Popen | None = None
+
+    def start(self, request: dict, note) -> None:
+        self.out.mkdir(parents=True)
+        request_file = self.directory / "request.json"
+        request_file.touch(mode=0o600)
+        request_file.write_text(json.dumps(request), encoding="utf-8")
+        note("Starting the agent on this computer")
+        with (self.directory / "worker.log").open("wb") as worker_log:
+            self.process = subprocess.Popen(
+                [sys.executable, str(ROOT / "worker.py"), "--request", str(request_file)],
+                cwd=self.directory, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                stderr=worker_log,
+            )
+
+    def read_events(self) -> str:
+        try:
+            return (self.out / EVENTS).read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return ""
+
+    def write_replies(self, text: str) -> None:
+        (self.out / REPLIES).write_text(text, encoding="utf-8")
+
+    def exited(self) -> str | None:
+        """None while the worker runs or after a clean exit; else why it died."""
+        if self.process is None or self.process.poll() in (None, 0):
+            return None
+        log = (self.directory / "worker.log").read_text(encoding="utf-8", errors="replace")
+        return f"worker exited with code {self.process.returncode}. {log[-600:]}"
+
+    def close(self) -> None:
+        if self.process and self.process.poll() is None:
+            self.process.terminate()
+            try:
+                self.process.wait(5)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+
+
+class CloudTransport:
+    """The worker inside a smol machine. Only the mailbox files cross the boundary."""
+
+    poll_seconds = 1.0
+
+    def __init__(self, directory: Path):
+        self.out = directory / "out"
+        self.stack = ExitStack()
+        self.machine = None
+
+    def start(self, request: dict, note) -> None:
+        import main as launcher  # the launcher's upload list and guest layout
+        from smol import ConnectOptions, ExecOptions, Machine, MachineConfig
+
+        self.guest = launcher.GUEST
+        self.out.mkdir(parents=True)
+        config = MachineConfig(
+            image="ghcr.io/astral-sh/uv:python3.12-bookworm-slim",
+            command=["sleep", str(RUN_SECONDS)], network=True, ttl_seconds=RUN_SECONDS,
+        )
+        note("Starting a smol machine")
+        machine = self.stack.enter_context(Machine.create(config, ConnectOptions(target="cloud")))
+        note(f"Installing the agent on {machine.id}")
+        launcher.prepare(machine)
+        machine.exec(["mkdir", "-p", f"{self.guest}/out"], ExecOptions(timeout=30))
+        machine.write_file(f"{self.guest}/out/{EVENTS}", b"")
+        machine.write_file(f"{self.guest}/out/{REPLIES}", b"")
+        # The request carries the Notte, TraceRoot and LLM keys, never the smol token.
+        # The worker deletes the file as soon as it has read it.
+        machine.write_file(f"{self.guest}/request.json", json.dumps(request).encode(), 0o600)
+        note("Starting the agent in the smol machine")
+        started = machine.exec(
+            [f"{self.guest}/.venv/bin/python", f"{self.guest}/worker.py",
+             "--request", f"{self.guest}/request.json"],
+            ExecOptions(workdir=self.guest, timeout=RUN_SECONDS, background=True),
+        )
+        if started.exit_code:
+            raise RuntimeError(f"Worker did not start. {started.stderr[-600:]}")
+        self.machine = machine
+
+    def read_events(self) -> str:
+        if self.machine is None:
+            return ""
+        return self.machine.read_file(f"{self.guest}/out/{EVENTS}").decode("utf-8", errors="replace")
+
+    def write_replies(self, text: str) -> None:
+        self.machine.write_file(f"{self.guest}/out/{REPLIES}", text.encode())
+
+    def exited(self) -> str | None:
+        return None  # a dead worker shows up as no "finished" event before the deadline
+
+    def close(self) -> None:
+        """Bring the run's files home, then delete the machine, even on failure."""
+        try:
+            if self.machine is not None:
+                for name in KEPT:
+                    try:
+                        (self.out / name).write_bytes(self.machine.read_file(f"{self.guest}/out/{name}"))
+                    except Exception:  # a run that stopped early has fewer files
+                        continue
+        finally:
+            self.machine = None
+            self.stack.close()
+
+
+class Run:
+    """One interactive run: its events so far, its state, and its replies."""
+
+    def __init__(self, run_id: str, args: dict, transport, on_finish):
+        self.id = run_id
+        self.args = args
+        self.transport = transport
+        self.on_finish = on_finish
+        self.created = datetime.now(UTC).isoformat(timespec="seconds")
+        self.state = "starting"  # starting -> running -> finished | failed | cancelled
+        self.note = "Queued"
+        self.error: str | None = None
+        self.events: list[dict] = []
+        self.replies: list[dict] = []
+        self.lock = threading.Lock()
+        self.deadline = time.monotonic() + RUN_SECONDS
+
+    # -- driven by the run's own thread -------------------------------------
+
+    def drive(self, request: dict) -> None:
+        try:
+            self.transport.start(request, self._note)
+            with self.lock:
+                if self.state == "starting":
+                    self.state = "running"
+            while self.state == "running":
+                self._collect()
+                if self.state != "running":
+                    break
+                died = self.transport.exited()
+                if died:
+                    self._collect()  # events written just before it died
+                    if self.state == "running":
+                        self._end("failed", died)
+                elif time.monotonic() > self.deadline:
+                    self._end("failed", f"no result after {RUN_SECONDS} seconds")
+                else:
+                    time.sleep(self.transport.poll_seconds)
+        except Exception as exc:
+            self._end("failed", f"{type(exc).__name__}: {exc}")
+        finally:
+            self.transport.close()
+            if self.finished_event() is not None:
+                self.on_finish(self)
+
+    def _note(self, text: str) -> None:
+        self.note = text
+
+    def _collect(self) -> None:
+        lines = self.transport.read_events().splitlines()
+        with self.lock:
+            for line in lines[len(self.events):]:
+                try:
+                    event = json.loads(line)
+                except ValueError:  # a line still being written
+                    break
+                self.events.append(event)
+                self.note = event["type"]
+                if event["type"] == "finished" and self.state == "running":
+                    self.state = "finished"
+
+    def _end(self, state: str, error: str | None = None) -> None:
+        with self.lock:
+            if self.state in ("starting", "running"):
+                self.state, self.error = state, error
+
+    # -- called from the API ---------------------------------------------------
+
+    def waiting(self) -> dict | None:
+        """The event the run is blocked on, if any."""
+        answered = {r["reply_to"] for r in self.replies}
+        for event in reversed(self.events):
+            if event["data"].get("wait"):
+                timed_out = any(e["type"] == "timeout" and e["data"].get("waiting_for") == event["seq"]
+                                for e in self.events)
+                return None if event["seq"] in answered or timed_out else event
+        return None
+
+    def finished_event(self) -> dict | None:
+        return next((e for e in self.events if e["type"] == "finished"), None)
+
+    def reply(self, payload: dict) -> None:
+        if not isinstance(payload, dict) or not isinstance(payload.get("reply_to"), int):
+            raise BridgeError("reply_to must be the seq of the event being answered")
+        with self.lock:
+            if self.state != "running":
+                raise BridgeError(f"run is {self.state}; it is not waiting for anything", 409)
+            waiting = self.waiting()
+            if waiting is None or waiting["seq"] != payload["reply_to"]:
+                raise BridgeError("the run is not waiting for a reply to that event", 409)
+            self.replies.append(payload)
+            self.transport.write_replies("".join(json.dumps(r) + "\n" for r in self.replies))
+
+    def cancel(self) -> None:
+        self._end("cancelled", "cancelled from the UI")
+
+    def view(self, after: int = 0) -> dict:
+        with self.lock:
+            waiting = self.waiting() if self.state == "running" else None
+            return {
+                "id": self.id, "state": self.state, "note": self.note, "error": self.error,
+                "created": self.created, "args": self.args,
+                "waiting": waiting["seq"] if waiting else None,
+                "events": [e for e in self.events if e["seq"] > after],
+            }
+
+
+class Runs:
+    """All runs started from this UI server, and the pantry memory carried between them."""
+
+    def __init__(self, output: Path, local: bool, transport=None):
+        self.output = output
+        self.local = local
+        self.transport = transport or (LocalTransport if local else CloudTransport)
+        self.runs: dict[str, Run] = {}
+        self.threads: list[threading.Thread] = []
+        self.lock = threading.Lock()
+        self.memory = output / "memory"
+
+    def _memory_file(self, scenario: str) -> Path:
+        return self.memory / f"pantry_{scenario}.jsonl"
+
+    def start(self, body: dict) -> Run:
+        from meal_agent import interactive
+
+        known = {s["id"] for s in interactive.scenarios()}
+        scenario = body.get("scenario", "memory_demo")
+        store = body.get("store", "fixture")
+        if scenario not in known:
+            raise BridgeError(f"unknown scenario; choose one of {sorted(known)}")
+        if store not in ("fixture", "live"):
+            raise BridgeError('store must be "fixture" or "live"')
+        if store == "live" and not body.get("store_url"):
+            raise BridgeError("store_url is required for the live store")
+        args = {"scenario": scenario, "store": store,
+                "contingency": body.get("contingency", True) is not False,
+                "wait_seconds": min(float(body.get("wait_seconds", 300)), 600)}
+        if store == "live":
+            args |= {"store_url": body["store_url"], "store_name": body.get("store_name", "live store")}
+        # Pantry memory: what the household told us in earlier runs of this scenario.
+        memory = self._memory_file(scenario)
+        if body.get("memory", True) is not False and memory.exists():
+            args["pantry"] = memory.read_text(encoding="utf-8").splitlines()
+
+        with self.lock:
+            if any(r.state in ("starting", "running") for r in self.runs.values()):
+                raise BridgeError("a run is already in progress; finish or cancel it first", 409)
+            run_id = datetime.now(UTC).strftime("%Y%m%d_%H%M%S_") + uuid4().hex[:8]
+            directory = self.output / run_id
+            directory.mkdir(parents=True)
+            run = Run(run_id, {k: v for k, v in args.items() if k != "pantry"} | {"memory": "pantry" in args},
+                      self.transport(directory), self._finished)
+            self.runs[run_id] = run
+        import main as launcher
+
+        env = {} if self.local else {k: os.environ[k] for k in launcher.GUEST_KEYS if os.getenv(k)}
+        request = {"task": "interactive", "args": args, "env": env}
+        thread = threading.Thread(target=run.drive, args=(request,), name=f"run-{run_id}", daemon=True)
+        self.threads.append(thread)
+        thread.start()
+        return run
+
+    def _finished(self, run: Run) -> None:
+        """Keep what the household confirmed, so the next run does not ask again."""
+        ledger = self.output / run.id / "out" / "pantry.jsonl"
+        if ledger.exists():
+            self.memory.mkdir(parents=True, exist_ok=True)
+            self._memory_file(run.args["scenario"]).write_bytes(ledger.read_bytes())
+
+    def get(self, run_id: str) -> Run:
+        run = self.runs.get(run_id)
+        if run is None:
+            raise BridgeError("no such run", 404)
+        return run
+
+    def list(self) -> list[dict]:
+        return [{k: v for k, v in r.view(after=10**9).items() if k != "events"}
+                | {"result": (r.finished_event() or {}).get("data", {}).get("status")}
+                for r in sorted(self.runs.values(), key=lambda r: r.created, reverse=True)]
+
+    def shutdown(self, timeout: float = 30) -> None:
+        """Cancel anything still running and wait for its machine to be deleted."""
+        for run in self.runs.values():
+            run.cancel()
+        for thread in self.threads:
+            thread.join(timeout)
+
+    def forget(self) -> None:
+        """Clear pantry memory, so the next run starts from the scenario's pantry."""
+        if self.memory.exists():
+            for f in self.memory.glob("pantry_*.jsonl"):
+                f.unlink()

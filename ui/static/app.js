@@ -1,0 +1,50 @@
+// App shell: header, tab bar and hash routing. Issue #16.
+// Each screen is a module in views/ exporting { title, status?, tab?, back?, render(view, shell) }.
+// render() fills the <main> element; it may return a cleanup function, called on leaving.
+import * as chat from './views/chat.js';
+import * as eat from './views/eat.js';
+import * as family from './views/family.js';
+import * as settings from './views/settings.js';
+
+const routes = { chat, eat, family, settings };
+const view = document.getElementById('view');
+const title = document.getElementById('title');
+const status = document.getElementById('status');
+const back = document.getElementById('back');
+const avatar = document.getElementById('avatar');
+const settingsLink = document.getElementById('settings-link');
+let cleanup = null;
+
+// What a screen may change outside its own <main>.
+export const shell = {
+  setStatus(text) { status.textContent = text || ''; },
+  setTitle(text) { title.textContent = text; document.title = text === 'Sous' ? 'Sous' : `${text} · Sous`; },
+  go(route) { location.hash = `#/${route}`; },
+};
+
+function show() {
+  const name = location.hash.replace(/^#\/?/, '').split('/')[0] || 'chat';
+  const screen = routes[name];
+  if (!screen) return shell.go('chat');
+  if (typeof cleanup === 'function') cleanup();
+  cleanup = null;
+
+  shell.setTitle(screen.title);
+  shell.setStatus(screen.status || '');
+  back.hidden = !screen.back;
+  if (screen.back) back.href = `#/${screen.back}`;
+  avatar.hidden = name !== 'chat';
+  settingsLink.hidden = name === 'settings';
+  for (const tab of document.querySelectorAll('.tabs a')) {
+    if (tab.dataset.tab === (screen.tab || name)) tab.setAttribute('aria-current', 'page');
+    else tab.removeAttribute('aria-current');
+  }
+
+  view.replaceChildren();
+  view.scrollTop = 0;
+  cleanup = screen.render(view, shell) || null;
+  view.focus({ preventScroll: true });
+}
+
+window.addEventListener('hashchange', show);
+show();
