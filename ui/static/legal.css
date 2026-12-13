@@ -1,0 +1,28 @@
+/* Support and privacy pages for the App Store listing. Same palette as style.css. */
+:root {
+  --ground: #EFEAFB;
+  --ink: #141414;
+  --lime: #A8E05F;
+  --line: #DDD6EE;
+  --display: 'Figtree', system-ui, sans-serif;
+  --body: 'DM Sans', system-ui, sans-serif;
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--ground); color: var(--ink); font: 16px/1.55 var(--body); }
+a { color: var(--ink); text-underline-offset: 3px; }
+.band { background: var(--lime); padding: 32px 20px 28px; }
+.band, main, footer { max-width: 720px; margin: 0 auto; }
+.brand { display: inline-block; font: 800 15px/1 var(--display); text-decoration: none; margin-bottom: 18px; }
+h1 { font: 800 36px/1.1 var(--display); margin: 0 0 8px; }
+.band p { margin: 0; font-size: 16px; }
+main { padding: 8px 20px 24px; }
+section { background: #FFFFFF; border-radius: 16px; padding: 18px 20px; margin-top: 16px; }
+h2 { font: 800 21px/1.2 var(--display); margin: 0 0 10px; }
+h3 { font: 700 17px/1.3 var(--body); margin: 18px 0 4px; }
+p { margin: 0 0 10px; }
+p:last-child { margin-bottom: 0; }
+ul { margin: 0 0 10px; padding-left: 20px; }
+li { margin-bottom: 8px; }
+.contact { border: 2px solid var(--ink); }
+footer { padding: 8px 20px 40px; font-weight: 700; }
