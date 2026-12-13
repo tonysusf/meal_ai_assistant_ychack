@@ -206,6 +206,15 @@ def test_full_run_through_the_api_then_memory_stops_the_question(api):
     assert "question" not in [e["type"] for e in events2]
     assert events2[0]["data"]["memory"] is True and events2[-1]["data"]["asked"] == []
 
+    # The run list carries what the UI compares between runs, and feedback is kept with the run.
+    _, listing = api("GET", "/api/runs")
+    newest, oldest = listing["runs"][0], listing["runs"][1]
+    assert (oldest["questions"], newest["questions"]) == (1, 0) and newest["order_id"]
+    assert api("POST", f"/api/runs/{run2['id']}/feedback", {"amount": "plenty"})[0] == 400
+    status, saved = api("POST", f"/api/runs/{run2['id']}/feedback", {"amount": "too_much", "note": " carrots "})
+    assert status == 200 and saved["feedback"] == {"amount": "too_much", "note": "carrots"}
+    assert api("GET", "/api/runs")[1]["runs"][0]["feedback"]["amount"] == "too_much"
+
     # Forgetting brings the question back.
     assert api("POST", "/api/memory/reset", {})[0] == 200
     _, run3 = api("POST", "/api/runs", {"scenario": "memory_demo"})
@@ -243,6 +252,7 @@ def test_api_refuses_bad_requests(api):
         assert time.monotonic() < deadline
         time.sleep(0.05)
     waiting = api("GET", f"/api/runs/{run['id']}")[1]["waiting"]
+    assert api("POST", f"/api/runs/{run['id']}/feedback", {"amount": "just_right"})[0] == 409  # not finished
     assert api("POST", f"/api/runs/{run['id']}/reply", {"reply_to": waiting + 1, "approved": True})[0] == 409
     assert api("POST", f"/api/runs/{run['id']}/reply", {"approved": True})[0] == 400
     assert api("POST", f"/api/runs/{run['id']}/reply", {"reply_to": waiting, "approved": True})[0] == 200

@@ -20,6 +20,7 @@ export const api = {
   run: (id, after = 0) => call('GET', `/api/runs/${encodeURIComponent(id)}?after=${after}`),
   reply: (id, reply) => call('POST', `/api/runs/${encodeURIComponent(id)}/reply`, reply),
   cancel: (id) => call('POST', `/api/runs/${encodeURIComponent(id)}/cancel`, {}),
+  feedback: (id, feedback) => call('POST', `/api/runs/${encodeURIComponent(id)}/feedback`, feedback),
   resetMemory: () => call('POST', '/api/memory/reset', {}),
 };
 

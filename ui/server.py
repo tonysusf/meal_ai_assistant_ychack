@@ -6,6 +6,7 @@
     GET  /api/runs/<id>?after=<seq>  state, the event being waited on, events after seq
     POST /api/runs/<id>/reply        answer the waiting event  {reply_to, ...}
     POST /api/runs/<id>/cancel
+    POST /api/runs/<id>/feedback     how the order was  {amount: just_right|too_much|ran_out, note}
     POST /api/memory/reset           forget pantry confirmations
     GET  /api/evals                  latest eval results.json, if any
 
@@ -129,6 +130,8 @@ def make_handler(runs: Runs, output: Path):
                 if method == "POST" and parts[2:] == ["reply"]:
                     run.reply(self.read_json())
                     return self.send_json({"ok": True})
+                if method == "POST" and parts[2:] == ["feedback"]:
+                    return self.send_json({"feedback": runs.save_feedback(run, self.read_json())})
                 if method == "POST" and parts[2:] == ["cancel"]:
                     self.read_json()
                     run.cancel()

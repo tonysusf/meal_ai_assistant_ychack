@@ -1,6 +1,6 @@
 // Turns a run's events into the chat thread. Pure: events in, DOM out.
 // Plan card and menu approval: #23. Pantry question and cart: #17.
-// Live steps, the contingency card and trace link: #18. Order result: #19 (plain for now).
+// Live steps, the contingency card and trace link: #18. Order result and what was learned: #19.
 import { esc, html, money } from './api.js';
 
 const words = (id) => String(id).replace(/[_-]+/g, ' ');
@@ -206,6 +206,66 @@ function cartCard(context, event, active, busy) {
     </section>`;
 }
 
+// ---- #19: the order, what the agent learned, how it went -----------------------
+
+function orderCard(context, order) {
+  if (!order.order_id || order.status !== 'confirmed') {
+    // No order ID means it is not placed, whatever the store page looked like.
+    return html`<div class="notice"><b>Order ${esc(order.status)}.</b> There is no order ID, so this does not count as placed.</div>`;
+  }
+  const auth = context.auth;
+  return html`
+    <section class="card sky order" aria-label="Order placed">
+      <span class="label">Order placed</span>
+      <div class="row spread"><span class="display total">${money(order.total_cents)}</span><span class="small">total, all in</span></div>
+      <div class="stack tight small">
+        <div class="row spread"><span>Order ID</span><b>${esc(order.order_id)}</b></div>
+        ${auth ? `<div class="row spread"><span>Store</span><b>${esc(title(auth.store))} · ${esc(auth.fulfillment)}</b></div>
+        <div class="row spread"><span>You approved up to</span><b>${money(auth.max_charge_cents)}</b></div>` : ''}
+      </div>
+    </section>`;
+}
+
+// What changes next time. Only things the agent really keeps: pantry confirmations.
+function learnedCard(context, data, previous) {
+  const lessons = context.answers
+    .filter((a) => a.quantity != null)
+    .map((a) => `${title(a.ingredient)}: you have ${amount(a.quantity, a.unit)}. I won't ask again.`);
+  const unsure = context.answers.filter((a) => a.quantity == null)
+    .map((a) => `${title(a.ingredient)}: you weren't sure, so I priced it in and will ask next time.`);
+  const asked = data.asked?.length || 0;
+  let compare = '';
+  if (previous && previous.questions != null) {
+    compare = asked < previous.questions
+      ? `Last run I asked ${previous.questions} question${previous.questions === 1 ? '' : 's'}. This run: ${asked}. I remembered what you told me.`
+      : `Questions last run: ${previous.questions}. This run: ${asked}.`;
+  }
+  if (!lessons.length && !unsure.length && !compare) return null;
+  return html`
+    <section class="card orchid learned" aria-label="What changes next run">
+      <h2 class="display">${lessons.length ? 'Next run, I will remember' : 'What I knew this time'}</h2>
+      ${lessons.length || unsure.length ? `<ul>${[...lessons, ...unsure].map((l) => `<li>${esc(l)}</li>`).join('')}</ul>` : ''}
+      ${compare ? `<p class="compare">${esc(compare)}</p>` : ''}
+    </section>`;
+}
+
+const AMOUNTS = [['just_right', 'Just right'], ['too_much', 'Too much'], ['ran_out', 'Ran out']];
+
+function feedbackCard(saved) {
+  if (saved) {
+    const label = AMOUNTS.find(([id]) => id === saved.amount)?.[1] || saved.amount;
+    return html`<div class="notice"><b>Saved: ${esc(label)}.</b> ${saved.note ? `"${esc(saved.note)}" ` : ''}Kept with this run for next week's planning.</div>`;
+  }
+  return html`
+    <section class="card feedback" aria-label="How was the amount of food">
+      <p><b>When it's eaten: was it the right amount of food?</b></p>
+      <div class="row wrap">${AMOUNTS.map(([id, label]) => `<button class="chip" data-amount="${id}">${label}</button>`).join('')}</div>
+      <label class="stack tight small" for="feedback-note">Anything else (optional)
+        <input id="feedback-note" class="field" type="text" maxlength="500" placeholder="Too many carrots, ran out of eggs…">
+      </label>
+    </section>`;
+}
+
 function finishedNote(data, config) {
   const stopped = data.status !== 'ordered';
   const plain = BLOCKERS.find(([pattern]) => pattern.test(data.blocker || ''));
@@ -220,9 +280,9 @@ function finishedNote(data, config) {
 
 // ---- the thread ---------------------------------------------------------------
 
-export function thread(run, config) {
+export function thread(run, config, extras = {}) {
   const nodes = [];
-  const context = { started: null, plan: null, quote: null, lastQuote: null, changed: [], failed: null };
+  const context = { started: null, plan: null, quote: null, lastQuote: null, auth: null, answers: [], changed: [], failed: null };
   const recipeName = (id) => context.started?.recipes[id]?.name || title(id);
 
   for (const event of run.events) {
@@ -245,6 +305,7 @@ export function thread(run, config) {
     } else if (type === 'question') {
       nodes.push(questionCard(context, event, active, run.busy));
     } else if (type === 'answer') {
+      context.answers.push(data);
       nodes.push(bubble('user', data.quantity == null ? 'Not sure' : amount(data.quantity, data.unit)));
       nodes.push(step(data.quantity == null
         ? `Not sure about ${words(data.ingredient)}: I'll price it in and remember nothing`
@@ -272,17 +333,19 @@ export function thread(run, config) {
       const after = run.events.find((e) => e.seq > seq && e.type === 'quote');
       nodes.push(contingencyCard(context, data, context.lastQuote, after?.data));
     } else if (type === 'cart_approval') {
+      context.auth = data.auth;
       nodes.push(cartCard(context, event, active, run.busy));
     } else if (type === 'cart_decision') {
       nodes.push(bubble('user', data.approved ? 'Approved' : 'Not now'));
       if (data.approved) nodes.push(step(`Approval recorded for cart ${data.cart_hash.slice(0, 6)}: rechecked, submitting`));
     } else if (type === 'order') {
-      nodes.push(bubble('agent', data.order.order_id
-        ? `Order ${data.order.order_id} ${data.order.status}: ${money(data.order.total_cents)}.`
-        : `Order ${data.order.status}. No order ID, so it does not count as placed.`));
+      nodes.push(orderCard(context, data.order));
     } else if (type === 'timeout') {
       nodes.push(bubble('agent', 'No answer in time, so I stopped.'));
     } else if (type === 'finished') {
+      const learned = 'asked' in data ? learnedCard(context, data, extras.previous) : null;
+      if (learned) nodes.push(learned);
+      if (data.status === 'ordered') nodes.push(feedbackCard(extras.feedback));
       nodes.push(finishedNote(data, config));
     }
   }
