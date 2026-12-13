@@ -20,6 +20,7 @@ Standard library only: no new dependencies.
 """
 import json
 import mimetypes
+import os
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -100,8 +101,13 @@ def make_handler(runs: Runs, output: Path):
                 from meal_agent import evals, interactive
 
                 _, _, scope, _ = evals.setup()
-                return self.send_json({"mode": "local" if runs.local else "smol cloud",
-                                       "scenarios": interactive.scenarios(), "cap_cents": scope.cap_cents})
+                return self.send_json({
+                    "mode": "local" if runs.local else "smol cloud",
+                    "scenarios": interactive.scenarios(), "cap_cents": scope.cap_cents,
+                    # Where traces can be opened; null when tracing is off.
+                    "traceroot_url": (os.getenv("TRACEROOT_HOST_URL") or "https://app.traceroot.ai")
+                    if os.getenv("TRACEROOT_API_KEY") else None,
+                })
             if method == "GET" and parts == ["evals"]:
                 return self.send_json({"results": latest_evals(output)})
             if parts == ["runs"]:
