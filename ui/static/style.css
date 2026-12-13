@@ -140,3 +140,18 @@ button { cursor: pointer; }
 
 .notice { padding: 10px 12px; border-radius: 10px; background: var(--lilac); font-size: 14px; }
 .empty { margin: auto 0; display: flex; flex-direction: column; gap: 10px; }
+
+/* Chat thread: plan card, questions, working line (#23 onward) */
+.stack.tight { gap: 2px; }
+.meals { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.meal { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+.meal:last-child { border-bottom: 1px solid var(--line); }
+.tag.rule { background: var(--lilac); margin-top: 4px; }
+.select {
+  min-height: 44px; padding: 0 12px; border-radius: 10px;
+  border: 2px solid var(--ink); background: var(--card); font-weight: 700; font-size: 14px;
+}
+.working { align-self: flex-start; padding: 8px 12px; border-radius: 10px; background: var(--card); font-size: 13px; font-weight: 700; }
+.working::after { content: ''; display: inline-block; width: 8px; height: 8px; margin-left: 8px; border-radius: 50%; background: var(--orchid); animation: pulse 1s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: 0.25; } }
+@media (prefers-reduced-motion: reduce) { .working::after { animation: none; } }
