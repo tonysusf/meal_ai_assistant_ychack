@@ -21,6 +21,7 @@
     POST /api/store/cancel, /api/store/disconnect
     GET  /api/receipts               receipts for confirmed orders, total spent, time-saved estimate
     GET  /api/evals                  latest eval results.json, if any
+    GET  /api/report[?fresh=1]       the report card: stack status, evals run now, this visitor's runs
 
 Replies by event type:
     question       {reply_to, quantity}             quantity null = "not sure"
@@ -174,6 +175,10 @@ def dispatch(runs: Runs, output: Path, method: str, parts: list[str], query: dic
         return response(ideas_api(runs, method, parts[1:], query, read_json))
     if method == "GET" and parts == ["receipts"]:
         return response(runs.receipts.summary())
+    if method == "GET" and parts == ["report"]:
+        from ui import report
+
+        return response(report.card(runs, runs.home.setup()[2].cap_cents, fresh="fresh" in query))
     if method == "GET" and parts == ["evals"]:
         return response({"results": latest_evals(output)})
     if parts == ["runs"]:
