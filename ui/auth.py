@@ -13,6 +13,7 @@ from google.auth.transport.requests import Request
 from google.oauth2.id_token import verify_oauth2_token
 
 from ui.runs import BridgeError
+from ui.users import save_google_user
 
 # Web client IDs are public. Other deployments can override this in the environment.
 CLIENT_ID = "663218702502-mmael88qbh3alotdvj0j0noclckanqe0.apps.googleusercontent.com"
@@ -98,6 +99,7 @@ class Auth:
         user = {"account": account,
                 "name": claims.get("name", "")[:100],
                 "email": claims.get("email", "")[:254] if claims.get("email_verified") is True else ""}
+        save_google_user(claims["sub"], user)
         self._set(CHALLENGE, None, 0)
         self._set(SESSION, user, LIFETIME)
         return {"user": user}

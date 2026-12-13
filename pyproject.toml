@@ -8,6 +8,7 @@ dependencies = [
     "pydantic>=2",
     "google-auth[requests]>=2.40",
     "cryptography>=43",
+    "psycopg[binary]>=3.2,<4",
 ]
 
 [dependency-groups]
