@@ -11,6 +11,7 @@
     GET  /api/runs/<id>/meals        what the run planned, with cook-along steps
     POST /api/runs/<id>/meals/<meal>/cooked   cooked and rated  {ratings, leftovers, again, note, minutes}
     POST /api/memory/reset           forget pantry confirmations, cooked meals and ratings
+    GET  /api/receipts               receipts for confirmed orders, total spent, time-saved estimate
     GET  /api/evals                  latest eval results.json, if any
 
 Replies by event type:
@@ -82,6 +83,8 @@ def dispatch(runs: Runs, output: Path, method: str, parts: list[str], query: dic
             "traceroot_url": (os.getenv("TRACEROOT_HOST_URL") or "https://app.traceroot.ai")
             if not runs.hosted and os.getenv("TRACEROOT_API_KEY") else None,
         })
+    if method == "GET" and parts == ["receipts"]:
+        return response(runs.receipts.summary())
     if method == "GET" and parts == ["evals"]:
         return response({"results": latest_evals(output)})
     if parts == ["runs"]:

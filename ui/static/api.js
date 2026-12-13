@@ -16,6 +16,7 @@ export const api = {
   household: (scenario) => call('GET', `/api/household?scenario=${encodeURIComponent(scenario)}`),
   config: () => call('GET', '/api/config'),
   evals: () => call('GET', '/api/evals'),
+  receipts: () => call('GET', '/api/receipts'),
   runs: () => call('GET', '/api/runs'),
   startRun: (options) => call('POST', '/api/runs', options),
   run: (id, after = 0) => call('GET', `/api/runs/${encodeURIComponent(id)}?after=${after}`),
