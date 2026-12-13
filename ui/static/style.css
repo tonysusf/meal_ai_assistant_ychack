@@ -305,3 +305,15 @@ code { font-size: 13px; background: var(--ground); padding: 2px 6px; border-radi
 .field.cap { width: 96px; text-align: right; font-weight: 700; }
 label.setting { cursor: text; }
 label.setting > .row { flex-wrap: nowrap; flex-shrink: 0; font-weight: 700; }
+
+/* Character library (pick one per person or pet) */
+.character { display: block; }
+.pick { border: 0; padding: 0; background: none; border-radius: 12px; flex-shrink: 0; }
+.pick[aria-expanded="true"] .face { outline: 3px solid var(--ink); }
+.person-row { flex-wrap: wrap; }
+.library { flex-basis: 100%; display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; padding-top: 4px; }
+.option { aspect-ratio: 1; border: 2px solid transparent; border-radius: 12px; display: grid; place-items: center; padding: 0; }
+.option[aria-pressed="true"] { border-color: var(--ink); }
+.option .character { width: 100%; height: auto; max-width: 44px; }
+.face .character { width: 40px; height: 40px; }
+.family-member .character, .family-hero .character { margin: 0 auto; }
