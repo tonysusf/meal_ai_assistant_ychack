@@ -31,7 +31,7 @@ def score(recipe: Recipe, slot: MealSlot, household: Household,
         person = household.person(pid)
         s += 2 * len(tags & set(person.likes)) - 3 * len(tags & set(person.dislikes))
     s += 0.5 * sum(1 for i in recipe.ingredients if usable(pantry.get(i.ingredient)) > 0)
-    return s
+    return s - recipe.penalty
 
 
 def servings(slot: MealSlot, household: Household) -> float:

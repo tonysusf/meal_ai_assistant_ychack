@@ -24,7 +24,7 @@ import json
 import os
 from pathlib import Path
 
-from meal_agent import agent, evals
+from meal_agent import agent, evals, planner
 from meal_agent.agent import RunResult, run_week
 from meal_agent.events import Mailbox, WaitTimeout
 from meal_agent.models import PantryItem
@@ -32,6 +32,7 @@ from meal_agent.pantry import Ledger
 
 PANTRY = "pantry.jsonl"
 LIVE_STORE = "instacart-safeway"
+SKIP_PENALTY = 100.0  # larger than any score a recipe can earn from likes and pantry use
 
 
 def live_stores() -> list[str]:
@@ -149,12 +150,19 @@ def _run(args: dict, out: Path, box: Mailbox) -> None:
     if not carried:
         ledger.seed([PantryItem.model_validate(p) for p in sc["pantry"]])
 
+    # Meal memory (#22): a recipe someone said to skip is ranked last. It is still used if
+    # nothing else fits the meal, so a skip can never leave a meal unplanned.
+    skipped = {k: v for k, v in (args.get("skip_recipes") or {}).items() if any(r.id == k for r in recipes)}
+    recipes = [r.model_copy(update={"penalty": SKIP_PENALTY}) if r.id in skipped else r for r in recipes]
+    names = {r.id: r.name for r in recipes}
+
     box.emit(
         "started",
         scenario={"id": sc["id"], "title": sc["title"]},
         store="live" if live else "fixture",
         contingency=bool(args.get("contingency", True)),
         memory=bool(carried),
+        last_choice=[{"recipe_id": k, "name": names[k], "reason": v} for k, v in skipped.items()],
         household=household.model_dump(),
         scope=scope.model_dump(),
         recipes={r.id: r.model_dump(include={"name", "kind", "prep_minutes", "tags", "contains"})

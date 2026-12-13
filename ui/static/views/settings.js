@@ -121,7 +121,7 @@ function demoCard(config) {
         <button class="chip" id="contingency" aria-pressed="${demo.contingency}">${demo.contingency ? 'On' : 'Off'}</button>
       </div>
       <div class="setting">
-        <span><b>Pantry memory</b><span class="small">What the household confirmed in earlier runs</span></span>
+        <span><b>Pantry and meal memory</b><span class="small">What the household confirmed, cooked and rated in earlier runs</span></span>
         <button class="chip" id="forget">Forget</button>
       </div>
     </section>`;

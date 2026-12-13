@@ -14,6 +14,7 @@ const status = document.getElementById('status');
 const back = document.getElementById('back');
 const avatar = document.getElementById('avatar');
 const settingsLink = document.getElementById('settings-link');
+const tabs = document.querySelector('.tabs');
 let cleanup = null;
 
 // What a screen may change outside its own <main>.
@@ -21,6 +22,8 @@ export const shell = {
   setStatus(text) { status.textContent = text || ''; },
   setTitle(text) { title.textContent = text; document.title = text === 'Sous' ? 'Sous' : `${text} · Sous`; },
   go(route) { location.hash = `#/${route}`; },
+  setBack(route) { back.hidden = !route; if (route) back.href = `#/${route}`; },
+  setBare(on) { tabs.hidden = on; },  // no tab bar, for one-thing-at-a-time screens
   dock,
 };
 
@@ -44,6 +47,7 @@ function show() {
 
   view.replaceChildren();
   dock.replaceChildren();
+  tabs.hidden = false;
   view.scrollTop = 0;
   cleanup = screen.render(view, shell) || null;
   view.focus({ preventScroll: true });
