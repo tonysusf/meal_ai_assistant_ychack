@@ -2,6 +2,7 @@
 import io
 import json
 import threading
+from contextlib import nullcontext
 from http.cookies import SimpleCookie
 from unittest.mock import Mock
 
@@ -16,6 +17,8 @@ from ui.server import make_server
 
 @pytest.fixture(autouse=True)
 def configured(monkeypatch):
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.delenv("VERCEL_ENV", raising=False)
     monkeypatch.setenv("GOOGLE_CLIENT_ID", "test.apps.googleusercontent.com")
     monkeypatch.setenv("SESSION_SECRET", "x" * 48)
     monkeypatch.setenv("NOTTE_PROFILE_ID", "guest-profile")
@@ -162,3 +165,40 @@ def test_signed_google_id_token(browser, monkeypatch):
     browser("auth/google", token(iss="https://other.test"), status=401)
     browser("auth/google", token(exp=now - 60), status=401)
     assert browser("auth/google", token())["user"]["account"] != "guest"
+
+
+def test_save_only_verified_google_sign_ins(browser, configured, monkeypatch):
+    from ui import users
+
+    monkeypatch.setenv("DATABASE_URL", "postgresql://test.invalid/db")
+    connect = Mock()
+    connection = Mock()
+    connect.return_value = nullcontext(connection)
+    monkeypatch.setattr(users.psycopg, "connect", connect)
+    browser("auth/me")
+    configured.return_value = {"nonce": "wrong", "sub": "A"}
+    browser("auth/google", {"credential": "google-token"}, status=401)
+    connect.assert_not_called()
+
+    account = login(browser, configured, "A")
+    assert connection.execute.call_args.args[1] == ("A", account, "Sam", "someone@example.org")
+    browser("auth/logout", {})
+    assert connect.call_count == 1
+    configured.return_value = {"nonce": browser("auth/me")["nonce"], "sub": "A",
+                               "email": "unverified@example.org", "email_verified": False}
+    browser("auth/google", {"credential": "google-token"})
+    assert connection.execute.call_args.args[1] == ("A", account, "", None)
+
+
+def test_storage_failure_does_not_issue_session(browser, configured, monkeypatch):
+    from ui import users
+
+    monkeypatch.setenv("VERCEL_ENV", "production")
+    configured.return_value = {"nonce": browser("auth/me")["nonce"], "sub": "A"}
+    body = {"credential": "google-token"}
+    browser("auth/google", body, status=503)
+    monkeypatch.setenv("DATABASE_URL", "postgresql://test.invalid/db")
+    monkeypatch.setattr(users.psycopg, "connect", Mock(side_effect=users.psycopg.Error("private DB error")))
+    assert "private" not in browser("auth/google", body, status=503)["error"]
+    assert auth.SESSION not in browser.cookies
+    assert browser("auth/me")["user"] is None
