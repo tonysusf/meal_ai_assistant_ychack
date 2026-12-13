@@ -25,7 +25,7 @@ def shop(args: dict, out: Path) -> list[str]:
     ledger = Ledger()
     ledger.seed([PantryItem.model_validate(p) for p in scenario["pantry"]])
     restrictions = household.restrictions([p.id for p in household.people])
-    with NotteStore(PROFILES[args.get("store", "target")], restrictions,
+    with NotteStore(PROFILES[args.get("store", "instacart-safeway")], restrictions,
                     viewer=bool(os.getenv("NOTTE_VIEWER"))) as store:
         result = agent.run_week(household, scope, recipes, store, ledger,
                                 scripted(args.get("answers", {})),

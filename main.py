@@ -144,8 +144,8 @@ def login(store_name: str) -> int:
                         max_duration_minutes=20, open_viewer=False) as session:
         session.execute(type="goto", url=profile.cart_url)
         session.viewer_browser()
-        log.print("A live browser tab opened. Sign in to the store there, choose your pickup store,")
-        log.print("and make sure a payment method (ideally a virtual card with a hard limit) is saved.")
+        log.print("A live browser tab opened. Sign in there, set your delivery address (or pickup),")
+        log.print("and save a payment method, ideally a virtual card with a hard limit.")
         input("Press Enter here when you are signed in... ")
     log.print("Saved. Add this line to .env:")
     log.print(f"NOTTE_PROFILE_ID={created.profile_id}")
@@ -168,9 +168,9 @@ def main() -> int:
     smoke.add_argument("store_url", type=http_url)
     tasks.add_parser("eval", help="Offline evals: 4 scenarios before/after, plus the pantry-memory demo")
     login_cmd = tasks.add_parser("login", help="Sign in to the store once, in a saved Notte profile")
-    login_cmd.add_argument("--store", default="target")
+    login_cmd.add_argument("--store", default="instacart-safeway")
     shop = tasks.add_parser("shop", help="Live: build the real cart, ask for approval, then check out")
-    shop.add_argument("--store", default="target")
+    shop.add_argument("--store", default="instacart-safeway")
     shop.add_argument("--scenario", default="normal", help="pantry from fixtures/scenarios.json")
     shop.add_argument("--cap", type=float, help="hard cap in dollars (default from fixtures)")
     shop.add_argument("--answer", action="append", default=[], metavar="INGREDIENT=QTY",

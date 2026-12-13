@@ -39,10 +39,11 @@ CONVERSIONS = {
 class StoreProfile(BaseModel):
     name: str
     search_url: str  # with {query}
-    cart_url: str
+    cart_url: str  # page that shows the itemized cart or checkout totals
     orders_url: str
     fulfillment: str = "pickup"
     queries: dict[str, str] = {}  # ingredient -> search phrase
+    open_cart: str | None = None  # act() instruction if the cart is a panel, not a page
 
 
 TARGET = StoreProfile(
@@ -57,7 +58,21 @@ TARGET = StoreProfile(
         "spinach": "baby spinach", "soy_sauce": "soy sauce", "noodles": "rice noodles",
     },
 )
-PROFILES = {"target": TARGET}
+INSTACART_SAFEWAY = StoreProfile(
+    name="instacart-safeway",
+    search_url="https://www.instacart.com/store/safeway/s?k={query}",
+    cart_url="https://www.instacart.com/store/safeway/storefront",
+    orders_url="https://www.instacart.com/store/account/orders",
+    fulfillment="delivery",
+    open_cart="open the cart panel so the items and subtotal are visible",
+    queries={
+        "rice": "jasmine rice", "chicken": "boneless skinless chicken thighs",
+        "broccoli": "broccoli crowns", "eggs": "large eggs dozen", "peas": "frozen peas",
+        "carrots": "carrots 1 lb", "lentils": "lentils", "onion": "yellow onion",
+        "spinach": "baby spinach", "soy_sauce": "soy sauce", "noodles": "rice noodles",
+    },
+)
+PROFILES = {"target": TARGET, "instacart-safeway": INSTACART_SAFEWAY}
 
 
 # ---- What we read off the page ---------------------------------------------
@@ -87,7 +102,8 @@ class CartView(BaseModel):
     item_count: int
     lines: list[str]
     subtotal_cents: int | None = None
-    fees_cents: int | None = None
+    fees_cents: int | None = None  # delivery, service, small-basket, bag fees together
+    tip_cents: int | None = None
     tax_cents: int | None = None
     total_cents: int | None = None
 
@@ -184,11 +200,12 @@ class NotteStore:
         items = sum(l.price_cents * l.quantity for l in lines)
         reserve = sum(round(l.price_cents * l.quantity * WEIGHT_CUSHION) for l in lines if l.by_weight)
         fees = cart.fees_cents or 0
-        # The store's own total is the truth. Whatever it adds beyond our line prices
-        # (tax, bag fees, a price change) lands in tax_cents, so quote.total_cents
+        tip = cart.tip_cents or 0
+        # The store's own total is the truth. Whatever it adds beyond our line prices,
+        # fees and tip (tax, a price change) lands in tax_cents, so quote.total_cents
         # always equals the store total plus the by-weight reserve.
-        tax = cart.total_cents - items - fees
-        return Quote(lines=lines, fees_cents=fees, tax_cents=tax,
+        tax = cart.total_cents - items - fees - tip
+        return Quote(lines=lines, fees_cents=fees, tip_cents=tip, tax_cents=tax,
                      weight_reserve_cents=reserve), issues
 
     def shop_one(self, need: IngredientLine) -> CartLine | Issue:
@@ -227,9 +244,13 @@ class NotteStore:
 
     def read_cart(self) -> CartView:
         self.session.execute(type="goto", url=self.profile.cart_url)
+        if self.profile.open_cart:
+            act_until(self.session, self.profile.open_cart, 3)
         return self.session.scrape(response_format=CartView, instructions=(
             "Read the cart: number of items, each line item with quantity and price, subtotal, "
-            "fees, estimated tax and total, all money in cents. Leave a value empty if not shown."))
+            "all fees added together (delivery, service, small basket, bag), tip, estimated tax "
+            "and total, all money in cents. If no total is shown, use subtotal plus fees, tip and "
+            "tax that are shown. Leave a value empty if not shown."))
 
     def clear_cart(self) -> None:
         for _ in range(3):
@@ -247,8 +268,9 @@ class NotteStore:
         if cart.total_cents is None or cart.total_cents > auth.max_charge_cents:
             return Order(total_cents=cart.total_cents or 0, status="failed")
         traced("go_to_review", "tool", act_until)(
-            s, f"go to checkout and continue with {auth.fulfillment} and the saved payment method "
-               "until the final review page. Do NOT place the order.")
+            s, f"go to checkout and continue with {auth.fulfillment}, the saved address and the saved "
+               "payment method, keeping the default tip, until the final review page with the "
+               "place-order button. Do NOT place the order.")
         review = traced("read_review", "tool", s.scrape)(response_format=Review, instructions=(
             "Is this the final order review page with a place-order button? Read the order total "
             "in cents and the fulfillment method."))
