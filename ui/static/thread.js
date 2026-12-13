@@ -1,6 +1,6 @@
 // Turns a run's events into the chat thread. Pure: events in, DOM out.
-// The plan card and menu approval are #23; the cart is #17, live steps and the
-// contingency card #18, the order result #19.
+// Plan card and menu approval: #23. Pantry question and cart: #17.
+// Still in plain form: live steps and the contingency card (#18), order result (#19).
 import { esc, html, money } from './api.js';
 
 const words = (id) => String(id).replace(/[_-]+/g, ' ');
@@ -65,30 +65,70 @@ function planCard(context, event, active, busy) {
   return card;
 }
 
-// ---- everything else, in plain form until its own issue lands ----------------
+// ---- #17: pantry question and the cart, each waiting for the user -------------
 
-function questionCard(event, active, busy) {
-  const { estimated, needed, unit, ingredient, text } = event.data;
+function questionCard(context, event, active, busy) {
+  const { estimated, needed, unit, ingredient, meal_ids: mealIds } = event.data;
   const options = [...new Set([needed, estimated, estimated * 0.75, estimated * 0.5])].filter((n) => n > 0);
+  const recipeNames = [...new Set((mealIds || []).map((id) => context.started?.recipes[context.plan?.meals[id]]?.name).filter(Boolean))];
   return html`
     <section class="card" aria-label="Pantry question">
-      <p>${esc(text)}</p>
+      <span class="label">Pantry check</span>
+      <p><b>How much ${esc(words(ingredient))} do you have?</b></p>
+      <p class="small">The plan needs ${esc(amount(needed, unit))}${recipeNames.length ? ` for ${esc(recipeNames.join(' and '))}` : ''}.
+        I think there's about ${esc(amount(estimated, unit))}, but that's a guess.</p>
       ${active ? `<div class="row wrap">
         ${options.map((n) => `<button class="chip" data-quantity="${n}" ${busy ? 'disabled' : ''}>${esc(amount(n, unit))}</button>`).join('')}
         <button class="chip" data-quantity="0" ${busy ? 'disabled' : ''}>None</button>
         <button class="chip" data-quantity="" ${busy ? 'disabled' : ''}>Not sure</button>
       </div>` : ''}
-      <span hidden>${esc(ingredient)}</span>
     </section>`;
+}
+
+const SHOWN = 3;  // cart lines visible before "See all"
+
+function cartLine(line) {
+  return `<li class="row spread">
+    <span class="stack tight">
+      <span>${esc(line.product)}${line.quantity > 1 ? ` × ${esc(line.quantity)}` : ''}</span>
+      ${line.substitute ? '<span class="tag swap">Substitute</span>' : ''}
+    </span>
+    <span>${money(line.price_cents * line.quantity)}</span>
+  </li>`;
 }
 
 function cartCard(context, event, active, busy) {
   const { total_cents: total, auth } = event.data;
+  const quote = context.quote || { lines: [] };
+  const cap = auth.max_charge_cents;
+  const items = quote.lines.reduce((sum, line) => sum + line.price_cents * line.quantity, 0);
+  const extras = [['Fees', quote.fees_cents], ['Tax', quote.tax_cents], ['Tip', quote.tip_cents],
+                  ['Reserve for items sold by weight', quote.weight_reserve_cents]].filter(([, cents]) => cents);
+  const first = quote.lines.slice(0, SHOWN);
+  const rest = quote.lines.slice(SHOWN);
+  const share = Math.min(100, Math.round((total / cap) * 100));
   return html`
-    <section class="card lime" aria-label="Cart">
-      <h2 class="display">Cart ready</h2>
-      <div class="row spread"><span>Total, all in</span><b>${money(total)}</b></div>
-      <div class="row spread"><span>Hard cap</span><b>${money(auth.max_charge_cents)}</b></div>
+    <section class="card lime cart" aria-label="Cart">
+      <div class="row spread">
+        <h2 class="display">This week's cart</h2>
+        <span class="small">${esc(quote.lines.length)} items</span>
+      </div>
+      <p class="small">${esc(title(auth.store))} · ${esc(auth.fulfillment)}</p>
+      <ul class="lines">${first.map(cartLine).join('')}</ul>
+      ${rest.length ? `<details><summary>See all ${esc(quote.lines.length)} items</summary><ul class="lines">${rest.map(cartLine).join('')}</ul></details>` : ''}
+      <div class="stack tight small">
+        <div class="row spread"><span>Items</span><span>${money(items)}</span></div>
+        ${extras.map(([label, cents]) => `<div class="row spread"><span>${esc(label)}</span><span>${money(cents)}</span></div>`).join('')}
+      </div>
+      <div class="stack">
+        <div class="row spread"><span class="display total">${money(total)}</span><span class="small">of ${money(cap)} hard cap</span></div>
+        <div class="meter" role="img" aria-label="${share} percent of the hard cap"><span style="width: ${share}%"></span></div>
+      </div>
+      <p class="lock small">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
+        <span>Approval covers exactly this cart, up to ${money(cap)}.
+          ${auth.allowed_substitutions.length ? `Substitutes allowed: ${esc(auth.allowed_substitutions.join(', '))}.` : 'No substitutes without asking you.'}</span>
+      </p>
       ${active ? `<div class="row">
         <button class="button primary grow" data-approve-cart="${esc(auth.cart_hash)}" ${busy ? 'disabled' : ''}>Approve ${money(total)}</button>
         <button class="button" data-decline-cart ${busy ? 'disabled' : ''}>Not now</button>
@@ -110,7 +150,7 @@ function finishedNote(data) {
 
 export function thread(run) {
   const nodes = [];
-  const context = { started: null, plan: null, changed: [], failed: null };
+  const context = { started: null, plan: null, quote: null, changed: [], failed: null };
   const recipeName = (id) => context.started?.recipes[id]?.name || title(id);
 
   for (const event of run.events) {
@@ -128,7 +168,7 @@ export function thread(run) {
     } else if (type === 'menu_change_failed') {
       context.failed = data.no_recipe_for;
     } else if (type === 'question') {
-      nodes.push(questionCard(event, active, run.busy));
+      nodes.push(questionCard(context, event, active, run.busy));
     } else if (type === 'answer') {
       nodes.push(bubble('user', data.quantity == null ? 'Not sure' : amount(data.quantity, data.unit)));
     } else if (type === 'menu_approval') {
@@ -141,6 +181,7 @@ export function thread(run) {
         nodes.push(bubble('user', data.approved ? 'Menu approved' : 'Not this menu'));
       }
     } else if (type === 'quote') {
+      context.quote = data.quote;
       nodes.push(bubble('agent', `Cart priced: ${money(data.total_cents)} against the ${money(data.cap_cents)} cap${
         data.issues.length || data.over_cap ? '. Something needs fixing.' : '.'}`));
     } else if (type === 'repair') {
