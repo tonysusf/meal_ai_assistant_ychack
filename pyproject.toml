@@ -14,3 +14,6 @@ dev = ["pytest>=9.2.0"]
 
 [tool.uv]
 default-groups = ["host", "dev"]
+
+[tool.vercel]
+entrypoint = "app:app"

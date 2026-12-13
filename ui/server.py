@@ -44,6 +44,88 @@ def latest_evals(output: Path) -> dict | None:
     return json.loads(found[0].read_text(encoding="utf-8")) if found else None
 
 
+def dispatch(runs: Runs, output: Path, method: str, parts: list[str], query: dict, read_json):
+    """Shared by the local HTTP server and the hosted WSGI demo."""
+    def response(payload, status=200):
+        return payload, status
+
+    if method == "GET" and parts == ["household"]:
+        from meal_agent import evals, interactive
+
+        scenario = query.get("scenario", ["memory_demo"])[0]
+        if scenario not in {s["id"] for s in interactive.scenarios()}:
+            raise BridgeError("unknown scenario")
+        household = evals.load("household.json")  # includes display-only fields
+        _, _, scope, _ = evals.setup()
+        history = runs.kitchen.log(scenario)
+        labels = {"loved": "Loved", "liked": "Liked", "okay": "Okay", "skip": "Skip"}
+        for person in household["people"]:
+            person["learned"] = [
+                {"date": meal["at"][:10], "text": f"{meal['recipe']} — {labels[rating]}"}
+                for meal in reversed(history)
+                if (rating := meal["ratings"].get(person["id"])) in labels
+            ][:5]
+        return response({"household": household, "cap_cents": scope.cap_cents})
+    if method == "GET" and parts == ["config"]:
+        from meal_agent import evals, interactive
+
+        household, _, scope, _ = evals.setup()
+        return response({
+            "household": household.model_dump(),  # who the demo plans for (onboarding, #32)
+            "mode": "vercel" if runs.hosted else ("local" if runs.local else "smol cloud"),
+            "scenarios": interactive.scenarios(), "cap_cents": scope.cap_cents,
+            # Live shopping: which stores, whether Notte is set up, and whether a
+            # signed-in store profile exists (needed to check out).
+            "live": {"stores": [], "ready": False, "signed_in": False} if runs.hosted else {
+                "stores": interactive.live_stores(), "ready": bool(os.getenv("NOTTE_API_KEY")),
+                "signed_in": bool(os.getenv("NOTTE_PROFILE_ID"))},
+            # Where traces can be opened; null when tracing is off.
+            "traceroot_url": (os.getenv("TRACEROOT_HOST_URL") or "https://app.traceroot.ai")
+            if not runs.hosted and os.getenv("TRACEROOT_API_KEY") else None,
+        })
+    if method == "GET" and parts == ["receipts"]:
+        return response(runs.receipts.summary())
+    if method == "GET" and parts == ["evals"]:
+        return response({"results": latest_evals(output)})
+    if parts == ["runs"]:
+        if method == "GET":
+            return response({"runs": runs.list()})
+        return response(runs.start(read_json()).view(), HTTPStatus.CREATED)
+    if method == "POST" and parts == ["memory", "reset"]:
+        read_json()
+        runs.forget()
+        return response({"ok": True})
+    if len(parts) >= 2 and parts[0] == "runs":
+        run = runs.get(parts[1])
+        if method == "GET" and len(parts) == 2:
+            try:
+                after = int(query.get("after", ["0"])[0])
+            except ValueError:
+                raise BridgeError("after must be a number") from None
+            return response(run.view(after))
+        if method == "POST" and parts[2:] == ["reply"]:
+            run.reply(read_json())
+            return response({"ok": True})
+        if method == "POST" and parts[2:] == ["feedback"]:
+            return response({"feedback": runs.save_feedback(run, read_json())})
+        if len(parts) >= 3 and parts[2] == "meals":
+            from meal_agent import evals
+
+            household, recipes, scope, _ = evals.setup()
+            try:
+                if method == "GET" and len(parts) == 3:
+                    return response(runs.kitchen.meals(run, household, scope, recipes))
+                if method == "POST" and len(parts) == 5 and parts[4] == "cooked":
+                    return response(runs.kitchen.cook(run, parts[3], read_json(),
+                                                            household, scope, recipes))
+            except MealError as exc:
+                raise BridgeError(str(exc), exc.status) from None
+        if method == "POST" and parts[2:] == ["cancel"]:
+            read_json()
+            run.cancel()
+            return response({"ok": True})
+    raise BridgeError("not found", 404)
+
 def make_handler(runs: Runs, output: Path):
     class Handler(BaseHTTPRequestHandler):
         server_version = "MealAgentUI"
@@ -88,7 +170,7 @@ def make_handler(runs: Runs, output: Path):
                     if method != "GET":
                         raise BridgeError("not found", 404)
                     return self.static(url.path)
-                self.api(method, parts[1:], parse_qs(url.query))
+                self.send_json(*dispatch(runs, output, method, parts[1:], parse_qs(url.query), self.read_json))
             except BridgeError as exc:
                 self.send_json({"error": str(exc)}, exc.status)
             except Exception as exc:  # never drop the connection without an answer
@@ -99,85 +181,6 @@ def make_handler(runs: Runs, output: Path):
 
         def do_POST(self):
             self.route("POST")
-
-        # -- API ---------------------------------------------------------------
-
-        def api(self, method: str, parts: list[str], query: dict) -> None:
-            if method == "GET" and parts == ["household"]:
-                from meal_agent import evals, interactive
-
-                scenario = query.get("scenario", ["memory_demo"])[0]
-                if scenario not in {s["id"] for s in interactive.scenarios()}:
-                    raise BridgeError("unknown scenario")
-                household = evals.load("household.json")  # includes display-only fields
-                _, _, scope, _ = evals.setup()
-                history = runs.kitchen.log(scenario)
-                labels = {"loved": "Loved", "liked": "Liked", "okay": "Okay", "skip": "Skip"}
-                for person in household["people"]:
-                    person["learned"] = [
-                        {"date": meal["at"][:10], "text": f"{meal['recipe']} — {labels[rating]}"}
-                        for meal in reversed(history)
-                        if (rating := meal["ratings"].get(person["id"])) in labels
-                    ][:5]
-                return self.send_json({"household": household, "cap_cents": scope.cap_cents})
-            if method == "GET" and parts == ["config"]:
-                from meal_agent import evals, interactive
-
-                household, _, scope, _ = evals.setup()
-                return self.send_json({
-                    "household": household.model_dump(),  # who the demo plans for (onboarding, #32)
-                    "mode": "local" if runs.local else "smol cloud",
-                    "scenarios": interactive.scenarios(), "cap_cents": scope.cap_cents,
-                    # Live shopping: which stores, whether Notte is set up, and whether a
-                    # signed-in store profile exists (needed to check out).
-                    "live": {"stores": interactive.live_stores(), "ready": bool(os.getenv("NOTTE_API_KEY")),
-                             "signed_in": bool(os.getenv("NOTTE_PROFILE_ID"))},
-                    # Where traces can be opened; null when tracing is off.
-                    "traceroot_url": (os.getenv("TRACEROOT_HOST_URL") or "https://app.traceroot.ai")
-                    if os.getenv("TRACEROOT_API_KEY") else None,
-                })
-            if method == "GET" and parts == ["receipts"]:
-                return self.send_json(runs.receipts.summary())
-            if method == "GET" and parts == ["evals"]:
-                return self.send_json({"results": latest_evals(output)})
-            if parts == ["runs"]:
-                if method == "GET":
-                    return self.send_json({"runs": runs.list()})
-                return self.send_json(runs.start(self.read_json()).view(), HTTPStatus.CREATED)
-            if method == "POST" and parts == ["memory", "reset"]:
-                self.read_json()
-                runs.forget()
-                return self.send_json({"ok": True})
-            if len(parts) >= 2 and parts[0] == "runs":
-                run = runs.get(parts[1])
-                if method == "GET" and len(parts) == 2:
-                    try:
-                        after = int(query.get("after", ["0"])[0])
-                    except ValueError:
-                        raise BridgeError("after must be a number") from None
-                    return self.send_json(run.view(after))
-                if method == "POST" and parts[2:] == ["reply"]:
-                    run.reply(self.read_json())
-                    return self.send_json({"ok": True})
-                if method == "POST" and parts[2:] == ["feedback"]:
-                    return self.send_json({"feedback": runs.save_feedback(run, self.read_json())})
-                if len(parts) >= 3 and parts[2] == "meals":
-                    from meal_agent import evals
-
-                    household, recipes, scope, _ = evals.setup()
-                    try:
-                        if method == "GET" and len(parts) == 3:
-                            return self.send_json(runs.kitchen.meals(run, household, scope, recipes))
-                        if method == "POST" and len(parts) == 5 and parts[4] == "cooked":
-                            return self.send_json(runs.kitchen.cook(run, parts[3], self.read_json(),
-                                                                    household, scope, recipes))
-                    except MealError as exc:
-                        raise BridgeError(str(exc), exc.status) from None
-                if method == "POST" and parts[2:] == ["cancel"]:
-                    self.read_json()
-                    run.cancel()
-                    return self.send_json({"ok": True})
-            raise BridgeError("not found", 404)
 
         # -- static pages ------------------------------------------------------
 
