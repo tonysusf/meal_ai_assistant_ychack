@@ -176,7 +176,7 @@ class NotteStore:
             options["profile"] = {"id": os.environ["NOTTE_PROFILE_ID"], "persist": True}
         if os.getenv("NOTTE_VAULT_ID"):
             options["vault_id"] = os.environ["NOTTE_VAULT_ID"]
-        self._browser = browser(max_minutes=20, viewer=self.viewer, record_session=True, **options)
+        self._browser = browser(max_minutes=15, viewer=self.viewer, record_session=True, **options)
         self.session = self._browser.__enter__()
         return self
 

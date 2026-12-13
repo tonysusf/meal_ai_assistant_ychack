@@ -141,7 +141,7 @@ def login(store_name: str) -> int:
     created = client.profiles.create(name=f"meal-agent-{store_name}")
     log.print(f"Created Notte profile {created.profile_id}")
     with client.Session(profile={"id": created.profile_id, "persist": True},
-                        max_duration_minutes=20, open_viewer=False) as session:
+                        max_duration_minutes=15, open_viewer=False) as session:
         session.execute(type="goto", url=profile.cart_url)
         session.viewer_browser()
         log.print("A live browser tab opened. Sign in there, set your delivery address (or pickup),")
