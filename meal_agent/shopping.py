@@ -13,6 +13,7 @@ Safety:
 """
 import os
 import re
+import time
 
 from pydantic import BaseModel
 
@@ -47,6 +48,9 @@ class StoreProfile(BaseModel):
     add_button: str = "click the Add to cart button"
     # If fees and the total only appear at checkout: how to get there from the open cart.
     to_checkout: str | None = None
+    summary_from_text: bool = False  # parse the checkout summary from page text
+    tip_cents: int = 0  # our tip policy; counted toward the cap and set at checkout
+    reserve_cents: int = 0  # fees the store adds later (bags, tax), counted toward the cap
 
 
 TARGET = StoreProfile(
@@ -70,6 +74,9 @@ INSTACART_SAFEWAY = StoreProfile(
     open_cart="open the cart panel so the items and subtotal are visible",
     add_button="click the green 'Add to cart' button",
     to_checkout="click the 'Go to checkout' button at the bottom of the cart panel",
+    summary_from_text=True,
+    tip_cents=200,
+    reserve_cents=100,
     queries={
         "rice": "jasmine rice", "chicken": "boneless skinless chicken thighs",
         "broccoli": "broccoli crowns", "eggs": "large eggs dozen", "peas": "frozen peas",
@@ -155,6 +162,38 @@ def choose(candidates: list[Candidate], need: float) -> tuple[Candidate, int] | 
     return best, packs
 
 
+MONEY = r"(?:original price \$[\d,.]+, your price )?\$([\d,.]+)"
+
+
+def cents(value: str) -> int:
+    return round(float(value.replace(",", "")) * 100)
+
+
+def parse_summary(text: str) -> CartView:
+    """Read an Instacart-style checkout summary from the page's visible text.
+
+    Uses the "your price" when a sale price is shown. The page subtotal already
+    includes delivery, service and priority fees; tip, tax and bag fees may not be
+    shown yet, so the caller adds its own tip and reserve.
+    """
+    summary = text[text.find("Summary"):] if "Summary" in text else text
+    items = re.search(r"(\d+) items?\n" + MONEY, summary)
+    subtotal = re.search(r"\nSubtotal\n" + MONEY, summary)
+    fees = sum(cents(m.group(1)) for m in re.finditer(
+        r"\n[^\n]*(?:fee)\n" + MONEY, summary, flags=re.IGNORECASE))
+    tax = re.search(r"\n(?:Estimated )?[Tt]ax(?:es)?\n" + MONEY, summary)
+    tip = re.search(r"\n[^\n]*[Tt]ip\n" + MONEY, summary)
+    total = re.search(r"\nTotal\n" + MONEY, summary)
+    return CartView(
+        item_count=int(items.group(1)) if items else 0, lines=[],
+        subtotal_cents=cents(items.group(2)) if items else None,
+        fees_cents=fees,
+        tip_cents=cents(tip.group(1)) if tip else None,
+        tax_cents=cents(tax.group(1)) if tax else None,
+        total_cents=cents(total.group(1)) if total else (cents(subtotal.group(1)) if subtotal else None),
+    )
+
+
 def absolute(url: str, search_url: str) -> str:
     if url.startswith("http"):
         return url
@@ -208,12 +247,14 @@ class NotteStore:
             raise RuntimeError("could not read the cart total; stopping rather than guessing")
         items = sum(l.price_cents * l.quantity for l in lines)
         reserve = sum(round(l.price_cents * l.quantity * WEIGHT_CUSHION) for l in lines if l.by_weight)
+        reserve += self.profile.reserve_cents
         fees = cart.fees_cents or 0
-        tip = cart.tip_cents or 0
+        shown_tip = cart.tip_cents or 0
+        tip = max(shown_tip, self.profile.tip_cents)
         # The store's own total is the truth. Whatever it adds beyond our line prices,
         # fees and tip (tax, a price change) lands in tax_cents, so quote.total_cents
-        # always equals the store total plus the by-weight reserve.
-        tax = cart.total_cents - items - fees - tip
+        # is the store total, plus our tip if the store hasn't added one yet, plus reserves.
+        tax = cart.total_cents - items - fees - shown_tip
         return Quote(lines=lines, fees_cents=fees, tip_cents=tip, tax_cents=tax,
                      weight_reserve_cents=reserve), issues
 
@@ -278,6 +319,13 @@ class NotteStore:
         if not self.profile.to_checkout:
             return cart
         act_until(self.session, self.profile.to_checkout, 3)
+        if self.profile.summary_from_text:
+            for _ in range(5):
+                view = parse_summary(str(self.session.evaluate_js("document.body.innerText")))
+                if view.total_cents is not None:
+                    return view
+                time.sleep(2)  # summary still loading
+            return view
         return self.session.scrape(response_format=CartView, instructions=(
             "Read this checkout page: number of items, item subtotal, all fees added together "
             "(delivery, service, bag, small basket), tip, estimated tax and the order total, all in "

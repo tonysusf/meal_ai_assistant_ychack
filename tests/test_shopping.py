@@ -140,3 +140,33 @@ def test_add_that_does_not_land_is_an_error():
     s.session.scrape = lambda response_format, instructions: Badge(count=1)
     with pytest.raises(RuntimeError, match="cart did not change"):
         s.add_to_cart(1)
+
+
+INSTACART_TEXT = """Checkout
+Pay with
+Add a payment method
+Summary
+4 items
+original price $18.95, your price $16.53
+$18.95
+$16.53
+$0 standard delivery or pickup fee
+original price $7.99, your price $0.00
+$7.99
+$0.00
+Service fee
+$2.99
+Priority fee
+$0.00
+Subtotal
+original price $29.93, your price $19.52
+$29.93
+$19.52
+Offers and promo codes
+"""
+
+
+def test_parse_instacart_summary_uses_sale_prices():
+    view = shopping.parse_summary(INSTACART_TEXT)
+    assert (view.item_count, view.subtotal_cents, view.fees_cents, view.total_cents) == (4, 1653, 299, 1952)
+    assert view.tip_cents is None and view.tax_cents is None
