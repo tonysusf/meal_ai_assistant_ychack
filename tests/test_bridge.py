@@ -224,6 +224,22 @@ def test_full_run_through_the_api_then_memory_stops_the_question(api):
     _, events3 = play(api, run3["id"], APPROVE)
     assert "question" in [e["type"] for e in events3]
 
+    # Every confirmed order left a receipt (#26): the lines add up to what was charged,
+    # under the cap, and nothing about payment is kept.
+    status, money = api("GET", "/api/receipts")
+    assert status == 200 and len(money["receipts"]) == 3
+    assert {r["run_id"] for r in money["receipts"]} == {run["id"], run2["id"], run3["id"]}
+    for receipt in money["receipts"]:
+        parts = (receipt["items_cents"] + receipt["fees_cents"] + receipt["tax_cents"] + receipt["tip_cents"]
+                 + receipt["weight_reserve_cents"])
+        assert parts == receipt["total_cents"] <= receipt["approved_max_cents"] <= receipt["cap_cents"]
+        assert receipt["order_id"] and receipt["lines"]
+        assert not any(word in json.dumps(receipt).lower() for word in ("card", "payment", "password"))
+    assert money["spent_cents"] == sum(r["total_cents"] for r in money["receipts"])
+    saved = money["time_saved"]
+    assert saved["orders"] == 3 and sum(saved["assumed_per_order"].values()) == 75
+    assert saved["estimate_minutes"] == round(75 * 3 - saved["minutes_in_app"])
+
 
 def test_declining_the_cart_orders_nothing(api):
     _, run = api("POST", "/api/runs", {"scenario": "normal"})
@@ -527,6 +543,8 @@ def test_a_run_that_ordered_nothing_has_nothing_to_cook(api):
     status, eat = api("GET", f"/api/runs/{run['id']}/meals")
     assert status == 200 and eat["ordered"] is False
     assert api("POST", f"/api/runs/{run['id']}/meals/dinner-1/cooked", {"ratings": {}})[0] == 409
+    # No order, no receipt.
+    assert api("GET", "/api/receipts")[1]["receipts"] == []
 
 
 def test_a_skipped_recipe_is_still_used_when_nothing_else_fits(tmp_path):

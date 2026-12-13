@@ -21,6 +21,72 @@ function limits(config) {
     </section>`;
 }
 
+// ---- #26: receipts, each order against the cap, time saved -------------------------
+
+const day = (iso) => new Date(iso).toLocaleDateString([], { month: 'short', day: 'numeric' });
+const duration = (minutes) => (minutes >= 60 ? `${Math.floor(minutes / 60)} h ${minutes % 60} min` : `${minutes} min`);
+
+function spending({ receipts, spent_cents: spent, time_saved: saved }, config) {
+  if (!receipts.length) {
+    return [html`
+      <section class="card" aria-label="Spending and receipts">
+        <h2 class="display">Spending and receipts</h2>
+        <p>Nothing has been ordered yet. Every confirmed order leaves a receipt here.</p>
+      </section>`];
+  }
+  const assumed = Object.entries(saved.assumed_per_order);
+  const tiles = html`
+    <div class="tiles">
+      <section class="card sky" aria-label="Spent">
+        <span class="label">Spent</span>
+        <b class="figure">${money(spent)}</b>
+        <span class="small">${receipts.length} order${receipts.length === 1 ? '' : 's'}, each under ${money(config.cap_cents)}</span>
+      </section>
+      <section class="card lilac" aria-label="Time saved, an estimate">
+        <span class="label">Time saved · estimate</span>
+        <b class="figure">${esc(duration(saved.estimate_minutes))}</b>
+        <span class="small">${saved.orders} order${saved.orders === 1 ? '' : 's'}, no store trips</span>
+      </section>
+    </div>`;
+  const rows = receipts.map((r) => {
+    const swaps = r.lines.filter((l) => l.substitute).length;
+    const items = r.lines.reduce((n, l) => n + l.quantity, 0);
+    const cap = r.cap_cents || config.cap_cents;
+    return `
+      <li>
+        <details class="receipt">
+          <summary>
+            <span class="stack tight">
+              <b>${esc(day(r.at))} · ${esc(time(r.at))}</b>
+              <span class="small">${items} item${items === 1 ? '' : 's'}${swaps ? `, ${swaps} swap${swaps === 1 ? '' : 's'}` : ''} · ${esc(r.live ? r.store || 'live store' : 'demo store')}</span>
+              <span class="meter" role="img" aria-label="${money(r.total_cents)} of the ${money(cap)} cap"><span style="width:${Math.min(100, Math.round((r.total_cents / cap) * 100))}%"></span></span>
+            </span>
+            <b>${money(r.total_cents)}</b>
+          </summary>
+          <table>
+            ${r.lines.map((l) => `<tr><td>${esc(l.quantity)} × ${esc(l.product)}${l.substitute ? ' <span class="tag swap">swap</span>' : ''}</td><td class="num">${money(l.price_cents * l.quantity)}</td></tr>`).join('')}
+            ${[['Fees', r.fees_cents], ['Tax', r.tax_cents], ['Tip', r.tip_cents], ['Held for by-weight items', r.weight_reserve_cents]]
+              .filter(([, cents]) => cents).map(([name, cents]) => `<tr><td>${name}</td><td class="num">${money(cents)}</td></tr>`).join('')}
+            <tr><td><b>Total</b></td><td class="num"><b>${money(r.total_cents)}</b></td></tr>
+          </table>
+          <p class="small">Order ${esc(r.order_id)}. You approved up to ${money(r.approved_max_cents)}; the cap was ${money(cap)}. No payment details are kept.</p>
+        </details>
+      </li>`;
+  });
+  const list = html`
+    <section class="card" aria-label="Receipts">
+      <h2 class="display">Receipts</h2>
+      <p class="small">Each bar is that order against the ${money(config.cap_cents)} cap. Tap one for the lines.</p>
+      <ul class="receipts">${rows.join('')}</ul>
+      <details class="how">
+        <summary>How time saved is worked out</summary>
+        <p class="small">An estimate, not a measurement. Per order: ${assumed.map(([what, m]) => `${esc(what.toLowerCase())} ${m} min`).join(', ')}.
+        That is ${assumed.reduce((n, [, m]) => n + m, 0)} min × ${saved.orders}, minus the ${esc(saved.minutes_in_app)} min these runs took from start to order, including your answers and approvals.</p>
+      </details>
+    </section>`;
+  return [tiles, list];
+}
+
 function traceButton(run, config) {
   if (!run.trace_id) return '<span class="small">No trace</span>';
   return config.traceroot_url
@@ -130,10 +196,10 @@ function demoCard(config) {
 
 export function render(view) {
   let left = false;
-  Promise.all([api.config(), api.runs(), api.evals()]).then(([config, { runs }, { results }]) => {
+  Promise.all([api.config(), api.runs(), api.evals(), api.receipts()]).then(([config, { runs }, { results }, money_]) => {
     if (left) return;
     const titles = Object.fromEntries(config.scenarios.map((s) => [s.id, s.title]));
-    view.replaceChildren(limits(config), runsCard(runs, config, titles), evalsCard(results), demoCard(config));
+    view.replaceChildren(limits(config), ...spending(money_, config), runsCard(runs, config, titles), evalsCard(results), demoCard(config));
     view.querySelector('#scenario').addEventListener('change', (event) => setDemo({ scenario: event.target.value }));
     view.querySelector('#store').addEventListener('change', (event) => setDemo({ store: event.target.value }));
     view.querySelector('#contingency').addEventListener('click', (event) => {

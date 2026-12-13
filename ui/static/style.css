@@ -272,3 +272,17 @@ code { font-size: 13px; background: var(--ground); padding: 2px 6px; border-radi
 .mark { width: 24px; height: 24px; flex-shrink: 0; padding: 4px; border-radius: 6px; background: var(--lime); fill: none; stroke: var(--ink); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
 .can .no .mark { background: var(--lilac); }
 .command { display: block; padding: 10px 12px; border-radius: 8px; background: var(--ground); font: 600 14px/1.3 ui-monospace, Menlo, monospace; overflow-x: auto; }
+
+/* Receipts, spending, time saved (#26) */
+.tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.tiles .card { gap: 4px; }
+.figure { font: 800 26px/1.1 var(--display); letter-spacing: -0.02em; }
+.receipts { list-style: none; margin: 0; padding: 0; }
+.receipt { border-top: 1px solid var(--line); padding: 10px 0; }
+.receipt summary, .how summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; cursor: pointer; min-height: 44px; list-style: none; }
+.receipt summary::-webkit-details-marker, .how summary::-webkit-details-marker { display: none; }
+.receipt summary .stack { flex: 1; min-width: 0; }
+.receipt table { width: 100%; margin: 8px 0; border-collapse: collapse; font-size: 14px; }
+.receipt .num { text-align: right; white-space: nowrap; padding-right: 0; }
+.how { border-top: 1px solid var(--line); }
+.how summary { font-weight: 700; text-decoration: underline; }
