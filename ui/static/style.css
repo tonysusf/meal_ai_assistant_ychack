@@ -292,3 +292,11 @@ code { font-size: 13px; background: var(--ground); padding: 2px 6px; border-radi
 .compare table { font-size: 14px; }
 .compare .num { text-align: right; white-space: nowrap; padding-right: 0; }
 .compare .tag { background: var(--sky); }
+
+/* Editing the household (#32 level 2) */
+.person-row .chip { min-height: 40px; padding: 0 10px; font-size: 13px; }
+.chip.remove { padding: 0 12px; }
+.chip:disabled { opacity: 0.4; }
+.field.cap { width: 96px; text-align: right; font-weight: 700; }
+label.setting { cursor: text; }
+label.setting > .row { flex-wrap: nowrap; flex-shrink: 0; font-weight: 700; }

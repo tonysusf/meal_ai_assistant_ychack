@@ -65,8 +65,9 @@ the browser's device toolbar. The server can approve an order, so it listens on
 
 **Walking the demo** (about three minutes, all from the app):
 
-1. **Settings → Household → Set up**: who we feed, what they can't eat (hard rules), the
-   cap, and what the agent can and can't do at the store. Ends on Chat.
+1. **Family → Edit household** (or Settings → Household → Edit): add or rename people and
+   pets, set what each can't eat (hard rules), likes and dislikes, and the cap per order.
+   Each step saves, and the next plan uses it. Ends on the store connection, then Chat.
 2. **Chat → Plan the whole week**: answer the rice question, approve the menu, approve the
    cart. The order card shows the total against the cap.
 3. **Chat → Start again → Plan the whole week**: no rice question this time. Settings →
@@ -95,6 +96,7 @@ run exactly as before; the approvals are extra gates.
 | `POST /api/runs/<id>/cancel` | Stop a run |
 | `GET /api/runs/<id>/meals` | What an ordered run planned, with scaled quantities and cook-along steps (`ui/cooking.json`) |
 | `POST /api/runs/<id>/meals/<meal>/cooked` | Cooked and rated: `{ratings: {person: loved\|liked\|okay\|skip\|didnt_try}, leftovers, again, note, minutes}`. One record per meal in `memory/meals_<scenario>.jsonl`, for #10 |
+| `GET /api/household`, `POST /api/household` | The household the app plans for and its cap: people and pets, strict restrictions, likes, dislikes, `cap_cents`. Saved in `outputs/memory/household.json`; every run uses it. `{reset: true}` goes back to the demo fixture |
 | `GET /api/receipts` | One receipt per confirmed order (lines, fees, total, approved maximum, cap; never payment details), total spent, and a time-saved estimate with its assumptions. Stored in `outputs/receipts/` |
 | `POST /api/memory/reset` | Forget pantry confirmations, cooked meals and ratings, so the next run starts fresh |
 | `GET /api/household?scenario=memory_demo` | Read-only Family profiles, up to five recent ratings per person (excluding “didn’t try”) and the order cap. Open `#/family` and tap a card for `#/family/<id>`. Dinner time and store-brand preferences are display only. |

@@ -72,12 +72,12 @@ function overview(view, shell, { household, cap_cents }) {
   const card = document.createElement('section');
   card.className = 'card outlined';
   card.append(html`<h2 class="display">House rules</h2>`, chips(house));
-  view.append(grid, card, html`<button class="button family-add" disabled>＋ Add someone</button>`);
+  view.append(grid, card, html`<a class="button primary family-add" href="#/welcome/1">Edit household: people, rules, budget</a>`);
 }
 
 function detail(view, shell, p) {
   shell.setTitle('Family');
-  shell.setStatus('Read-only profile');
+  shell.setStatus('Profile');
   const header = document.createElement('div');
   header.className = 'family-hero ' + color(p);
   header.append(html`<a href="#/family">‹ Family</a>`, portrait(p),
@@ -112,7 +112,8 @@ function detail(view, shell, p) {
     }
     view.append(learned);
   }
-  view.append(html`<a class="button primary" href="#/chat">Tell Sous about ${esc(p.name || p.id)}</a>`);
+  view.append(html`<a class="button primary" href="#/welcome/2">Edit rules and tastes</a>`,
+    html`<a class="button" href="#/chat">Tell Sous about ${esc(p.name || p.id)}</a>`);
 }
 
 export function render(view, shell) {
