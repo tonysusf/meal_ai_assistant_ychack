@@ -63,6 +63,24 @@ Family) and settings behind the header icon; on a laptop, narrow the window or u
 the browser's device toolbar. The server can approve an order, so it listens on
 127.0.0.1 only unless you pass `--host`.
 
+**Walking the demo** (about three minutes, all from the app):
+
+1. **Settings → Household → Set up**: who we feed, what they can't eat (hard rules), the
+   cap, and what the agent can and can't do at the store. Ends on Chat.
+2. **Chat → Plan the whole week**: answer the rice question, approve the menu, approve the
+   cart. The order card shows the total against the cap.
+3. **Chat → Start again → Plan the whole week**: no rice question this time. Settings →
+   Runs and traces shows the two runs side by side and what was learned.
+4. **Eat → Cook** the chicken rice bowl: step through it, then rate it and give one person
+   **Skip**.
+5. **Chat → Start again → Plan the whole week**: the chat says the chicken rice bowl is now
+   the last choice, and the menu no longer has it.
+6. **Settings → Demo controls → Situation**: pick "Incompatible substitute", "Out of stock"
+   or "Over cap" to show a repair, or switch Repair logic off to show the "before" agent
+   being blocked. Before and after evals are on the same screen.
+
+Settings → Demo controls → Forget resets pantry and meal memory between rehearsals.
+
 A run pauses at three points and waits for the user: a pantry question, the menu
 (before any shopping) and the cart (before submit). No reply within the wait time ends
 the run as `needs_choice`; it is never treated as approval. Cart approval must carry
@@ -78,7 +96,7 @@ run exactly as before; the approvals are extra gates.
 | `GET /api/runs/<id>/meals` | What an ordered run planned, with scaled quantities and cook-along steps (`ui/cooking.json`) |
 | `POST /api/runs/<id>/meals/<meal>/cooked` | Cooked and rated: `{ratings: {person: loved\|liked\|okay\|skip\|didnt_try}, leftovers, again, note, minutes}`. One record per meal in `memory/meals_<scenario>.jsonl`, for #10 |
 | `POST /api/memory/reset` | Forget pantry confirmations, cooked meals and ratings, so the next run starts fresh |
-| `GET /api/config`, `GET /api/evals` | Scenarios and cap; latest eval `results.json` |
+| `GET /api/config`, `GET /api/evals` | Scenarios, cap, the demo household, live-store status; latest eval `results.json` |
 
 Event types, in order of a normal run: `started`, `plan`, `question` → `answer`,
 `menu_approval` → `menu_decision`, `quote`, `repair` (then `plan` and `quote` again),
