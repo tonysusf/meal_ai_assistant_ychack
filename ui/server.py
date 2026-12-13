@@ -8,7 +8,9 @@
     POST /api/runs/<id>/reply        answer the waiting event  {reply_to, ...}
     POST /api/runs/<id>/cancel
     POST /api/runs/<id>/feedback     how the order was  {amount: just_right|too_much|ran_out, note}
-    POST /api/memory/reset           forget pantry confirmations
+    GET  /api/runs/<id>/meals        what the run planned, with cook-along steps
+    POST /api/runs/<id>/meals/<meal>/cooked   cooked and rated  {ratings, leftovers, again, note, minutes}
+    POST /api/memory/reset           forget pantry confirmations, cooked meals and ratings
     GET  /api/evals                  latest eval results.json, if any
 
 Replies by event type:
@@ -29,6 +31,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from ui.runs import BridgeError, Runs
+from ui.meals import MealError
 
 STATIC = Path(__file__).resolve().parent / "static"
 MAX_BODY = 64 * 1024
@@ -100,12 +103,22 @@ def make_handler(runs: Runs, output: Path):
 
         def api(self, method: str, parts: list[str], query: dict) -> None:
             if method == "GET" and parts == ["household"]:
-                from meal_agent import evals
+                from meal_agent import evals, interactive
 
-                # Keep display-only fixture fields that the planner ignores.
+                scenario = query.get("scenario", ["memory_demo"])[0]
+                if scenario not in {s["id"] for s in interactive.scenarios()}:
+                    raise BridgeError("unknown scenario")
+                household = evals.load("household.json")  # includes display-only fields
                 _, _, scope, _ = evals.setup()
-                return self.send_json({"household": evals.load("household.json"),
-                                       "cap_cents": scope.cap_cents})
+                history = runs.kitchen.log(scenario)
+                labels = {"loved": "Loved", "liked": "Liked", "okay": "Okay", "skip": "Skip"}
+                for person in household["people"]:
+                    person["learned"] = [
+                        {"date": meal["at"][:10], "text": f"{meal['recipe']} — {labels[rating]}"}
+                        for meal in reversed(history)
+                        if (rating := meal["ratings"].get(person["id"])) in labels
+                    ][:5]
+                return self.send_json({"household": household, "cap_cents": scope.cap_cents})
             if method == "GET" and parts == ["config"]:
                 from meal_agent import evals, interactive
 
@@ -144,6 +157,18 @@ def make_handler(runs: Runs, output: Path):
                     return self.send_json({"ok": True})
                 if method == "POST" and parts[2:] == ["feedback"]:
                     return self.send_json({"feedback": runs.save_feedback(run, self.read_json())})
+                if len(parts) >= 3 and parts[2] == "meals":
+                    from meal_agent import evals
+
+                    household, recipes, scope, _ = evals.setup()
+                    try:
+                        if method == "GET" and len(parts) == 3:
+                            return self.send_json(runs.kitchen.meals(run, household, scope, recipes))
+                        if method == "POST" and len(parts) == 5 and parts[4] == "cooked":
+                            return self.send_json(runs.kitchen.cook(run, parts[3], self.read_json(),
+                                                                    household, scope, recipes))
+                    except MealError as exc:
+                        raise BridgeError(str(exc), exc.status) from None
                 if method == "POST" and parts[2:] == ["cancel"]:
                     self.read_json()
                     run.cancel()
