@@ -8,6 +8,7 @@ import * as settings from './views/settings.js';
 
 const routes = { chat, eat, family, settings };
 const view = document.getElementById('view');
+const dock = document.getElementById('dock');  // pinned above the tab bar; a screen may fill it
 const title = document.getElementById('title');
 const status = document.getElementById('status');
 const back = document.getElementById('back');
@@ -20,6 +21,7 @@ export const shell = {
   setStatus(text) { status.textContent = text || ''; },
   setTitle(text) { title.textContent = text; document.title = text === 'Sous' ? 'Sous' : `${text} · Sous`; },
   go(route) { location.hash = `#/${route}`; },
+  dock,
 };
 
 function show() {
@@ -41,6 +43,7 @@ function show() {
   }
 
   view.replaceChildren();
+  dock.replaceChildren();
   view.scrollTop = 0;
   cleanup = screen.render(view, shell) || null;
   view.focus({ preventScroll: true });

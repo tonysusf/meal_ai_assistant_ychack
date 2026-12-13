@@ -13,30 +13,71 @@ let config = null;  // /api/config, loaded once
 const extras = {};  // per finished run: the previous run of the same situation, saved feedback
 let extrasFor = null;
 
-function starter(view, shell) {
+const EXAMPLES = ['plan this week', 'tacos friday', 'something with the chicken'];
+const said = [];  // what was typed on the start screen, and Sous's answers
+
+function begin() {
+  said.length = 0;
+  start({
+    scenario: demo.scenario, contingency: demo.contingency,
+    ...(demo.store === 'fixture' ? { store: 'fixture' } : { store: 'live', live_store: demo.store }),
+  });
+}
+
+// Until single meals exist (#31, level 2), the only thing a message can start is the week.
+function say(text, redraw) {
+  const message = text.trim();
+  if (!message) return;
+  if (/\b(plan|week|groceries|shop)\b/i.test(message)) { begin(); return; }
+  said.push(['user', message], ['agent', "Today I can plan the whole week and shop for it. One-off meals and pantry-only ideas are coming. Tap \"Plan the whole week\" to start."]);
+  redraw();
+}
+
+function starter(view, shell, redraw) {
+  const arrow = '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M10 5l7 7-7 7"/></svg>';
   view.append(html`
-    <div class="empty">
-      <h2 class="display big">What are we eating?</h2>
-      <p>I plan the week around who's eating and what's in the pantry, then shop for the rest. You approve the menu, then the cart.</p>
-      <button class="button primary" id="plan-week">Plan this week</button>
+    <div class="empty start">
+      <div class="stack">
+        <h2 class="display big">What are we eating?</h2>
+        <p>Name a meal, a craving or a day. I work out who it suits, what's in the pantry and what to buy.</p>
+      </div>
+      <button class="starter lime" id="plan-week">
+        <span class="stack tight"><span class="display">Plan the whole week</span><span class="small">Every meal for the household, then the shop</span></span>${arrow}
+      </button>
+      <div class="starter orchid soon" aria-disabled="true">
+        <span class="stack tight"><span class="display">Add a meal</span><span class="small">One dinner, lunch or snack, any day</span></span><span class="tag">Coming soon</span>
+      </div>
+      <div class="starter sky soon" aria-disabled="true">
+        <span class="stack tight"><span class="display">Use what we have</span><span class="small">Something from the pantry, no shopping</span></span><span class="tag">Coming soon</span>
+      </div>
+      <h3 class="label">Or just say it</h3>
+      <div class="row wrap">${EXAMPLES.map((e) => `<button class="chip" data-say="${esc(e)}">${esc(e)}</button>`).join('')}</div>
+      ${said.map(([who, text]) => `<div class="bubble ${who}">${esc(text)}</div>`).join('')}
       <div class="notice" id="bridge" hidden></div>
     </div>`);
+  shell.dock.replaceChildren(html`
+    <form class="composer" id="composer">
+      <label class="visually-hidden" for="message">Message Sous</label>
+      <input id="message" class="field" type="text" autocomplete="off" placeholder="Tacos on Friday…">
+      <button class="send" aria-label="Send"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
+    </form>`);
   const notice = view.querySelector('#bridge');
   api.config().then((loaded) => {
     config = loaded;
-    notice.hidden = false;
     const situation = config.scenarios.find((s) => s.id === demo.scenario)?.title || demo.scenario;
     const where = demo.store === 'fixture' ? 'demo store' : `LIVE at ${demo.store.replace(/-/g, ' ')}`;
+    notice.hidden = false;
     notice.textContent = `${situation}${demo.contingency ? '' : ', repair logic off'} · ${where} · hard cap ${money(config.cap_cents)}`;
   }).catch((error) => {
     notice.hidden = false;
     notice.innerHTML = `Can't reach the agent: ${esc(error.message)}`;
     shell.setStatus('Offline');
   });
-  view.querySelector('#plan-week').addEventListener('click', () => start({
-    scenario: demo.scenario, contingency: demo.contingency,
-    ...(demo.store === 'fixture' ? { store: 'fixture' } : { store: 'live', live_store: demo.store }),
-  }));
+  view.querySelector('#plan-week').addEventListener('click', begin);
+  shell.dock.querySelector('#composer').addEventListener('submit', (event) => {
+    event.preventDefault();
+    say(shell.dock.querySelector('#message').value, redraw);
+  });
 }
 
 export function render(view, shell) {
@@ -44,9 +85,11 @@ export function render(view, shell) {
     shell.setStatus(statusLine(run));
     if (!run.state) {
       view.replaceChildren();
-      starter(view, shell);
+      starter(view, shell, draw);
+      view.scrollTop = view.scrollHeight;
       return;
     }
+    shell.dock.replaceChildren();
     const nearBottom = view.scrollHeight - view.scrollTop - view.clientHeight < 80;
     if (extrasFor !== run.id) { extrasFor = run.id; delete extras.previous; delete extras.feedback; }
     if (run.state === 'finished' && !('previous' in extras)) loadPrevious();
@@ -85,6 +128,7 @@ export function render(view, shell) {
     else if ('approveCart' in data) reply({ approved: true, cart_hash: data.approveCart });
     else if ('declineCart' in data) reply({ approved: false });
     else if ('newRun' in data) clear();
+    else if ('say' in data) say(data.say, draw);
     else if ('amount' in data) {
       const note = view.querySelector('#feedback-note')?.value || '';
       api.feedback(run.id, { amount: data.amount, note }).then((saved) => { extras.feedback = saved.feedback; draw(); })
