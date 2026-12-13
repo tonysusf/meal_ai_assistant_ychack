@@ -33,8 +33,8 @@ the app (Figtree 800 for headings, DM Sans for body).
 | 8 | Chat: add a meal | [08](08-chat-add-a-meal.png) | #31, level 2 | not built; backend can't add one meal |
 | 9 | Chat: cart approval | [09](09-chat-cart-approval.png) | #17 | built (#34); see differences below |
 | 10 | Chat: delivery and feedback | [10](10-chat-delivery-feedback.png) | #19, #27 | feedback and "next run" built (#37); delivery tracking is level 2 |
-| 11 | Family | [11](11-family.png) | #21 | in progress (@relocyn) |
-| 12 | Family: one person | [12](12-family-person.png) | #21 | in progress (@relocyn) |
+| 11 | Family | [11](11-family.png) | #21 | built (read-only) |
+| 12 | Family: one person | [12](12-family-person.png) | #21 | built (read-only) |
 | 13 | Settings: money and trust | [13](13-settings.png) | #20, #26 | limits only; runs and evals in #20; spending, receipts, time saved are level 2 |
 | 14 | Eat: today's food | [14](14-eat-today.png) | #22 | not built |
 | 15 | Eat: cook along | [15](15-eat-cook-along.png) | #22 | not built |
@@ -48,11 +48,4 @@ the app (Figtree 800 for headings, DM Sans for body).
 - **"Saved to Dev: off fish for now"** style chips, swapping one item by chat, and the
   virtual-card line need backend support that doesn't exist yet. Level 2.
 - **Steps and the contingency card** (#18) are in the app but not in the pictures.
-- **People show as P1 and P2** until the fixture has display names (#21).
-- **Eat shows the meals of the last order, not a day.** The plan has meal slots but no days,
-  and the demo week is two dinners, so there is no day strip, and no breakfast, snack or
-  pet rows yet. Each meal has one button, **Cook**; rating happens at the end of cooking.
-- **Cook-along steps** are written per recipe in `ui/cooking.json`, with the plan's scaled
-  quantities filled in. A recipe without written steps says so.
-- **Rating a meal does not change the pantry.** The record keeps what the meal used; taking
-  it off the pantry ledger is #10.
+- **Family** shows Sam and Jo from the demo fixture. Pet rows appear only for people marked `is_pet`. Empty sections are omitted. Chat opens without editing the household.
