@@ -1,7 +1,7 @@
 // App shell: header, tab bar and hash routing. Issue #16.
 // Each screen is a module in views/ exporting { title, status?, tab?, back?, render(view, shell) }.
 // render() fills the <main> element; it may return a cleanup function, called on leaving.
-import { initAuth, signIn } from './auth.js';
+import { initAuth, signIn, signedIn, signOut } from './auth.js';
 import * as chat from './views/chat.js';
 import * as eat from './views/eat.js';
 import * as family from './views/family.js';
@@ -16,6 +16,8 @@ const status = document.getElementById('status');
 const back = document.getElementById('back');
 const avatar = document.getElementById('avatar');
 const settingsLink = document.getElementById('settings-link');
+const logout = document.getElementById('sign-out');
+logout.onclick = () => signOut(logout, status);
 const tabs = document.querySelector('.tabs');
 let cleanup = null;
 
@@ -40,6 +42,7 @@ function show() {
   shell.setStatus(screen.status || '');
   back.hidden = !screen.back;
   if (screen.back) back.href = `#/${screen.back}`;
+  logout.hidden = !signedIn() || name === 'settings';
   avatar.hidden = name !== 'chat';
   settingsLink.hidden = name === 'settings' || name === 'welcome';
   for (const tab of document.querySelectorAll('.tabs a')) {

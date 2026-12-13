@@ -53,19 +53,27 @@ export function accountCard() {
     <p class="small" role="alert" hidden></p>
   </section>`;
   const error = card.querySelector('[role=alert]');
-  card.querySelector('button').onclick = async (event) => {
-    const button = event.currentTarget;
-    button.disabled = true;
-    try {
-      if (identity.user) await api.logout();
-      changeSession();
-    } catch (e) {
-      error.hidden = false;
-      error.textContent = e.message;
-      button.disabled = false;
-    }
+  card.querySelector('button').onclick = (event) => {
+    if (identity.user) return signOut(event.currentTarget, error);
+    changeSession();
   };
   return card;
+}
+
+export function signedIn() {
+  return Boolean(identity.user);
+}
+
+export async function signOut(button, error) {
+  button.disabled = true;
+  try {
+    await api.logout();
+    changeSession();
+  } catch (e) {
+    error.hidden = false;
+    error.textContent = e.message;
+    button.disabled = false;
+  }
 }
 
 export function signIn(view, proceed) {

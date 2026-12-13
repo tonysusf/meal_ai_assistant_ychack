@@ -249,8 +249,7 @@ The popup returns an ID token to the page. No Google client secret is needed.
    environment variables. Keep the same secret across instances.
    Missing or short secrets (under 32 bytes) leave the app in guest mode.
 3. Run `uv run --locked main.py --local ui` and open http://localhost:8000.
-   Choose **Sign in with email**, **Continue with Google** or **Try as guest**. Use **Settings → Account**
-   to sign out or return to sign-in.
+   Choose **Sign in with email**, **Continue with Google** or **Try as guest**. Use **Sign out** in the header or under **Settings → Account**. Guests can return to sign-in from Settings.
 
 Email sign-in requires both a session secret and a migrated Postgres database.
 For local development, run the migrations below, then start the app with
