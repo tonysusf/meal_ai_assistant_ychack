@@ -44,6 +44,9 @@ class StoreProfile(BaseModel):
     fulfillment: str = "pickup"
     queries: dict[str, str] = {}  # ingredient -> search phrase
     open_cart: str | None = None  # act() instruction if the cart is a panel, not a page
+    add_button: str = "click the Add to cart button"
+    # If fees and the total only appear at checkout: how to get there from the open cart.
+    to_checkout: str | None = None
 
 
 TARGET = StoreProfile(
@@ -65,6 +68,8 @@ INSTACART_SAFEWAY = StoreProfile(
     orders_url="https://www.instacart.com/store/account/orders",
     fulfillment="delivery",
     open_cart="open the cart panel so the items and subtotal are visible",
+    add_button="click the green 'Add to cart' button",
+    to_checkout="click the 'Go to checkout' button at the bottom of the cart panel",
     queries={
         "rice": "jasmine rice", "chicken": "boneless skinless chicken thighs",
         "broccoli": "broccoli crowns", "eggs": "large eggs dozen", "peas": "frozen peas",
@@ -106,6 +111,10 @@ class CartView(BaseModel):
     tip_cents: int | None = None
     tax_cents: int | None = None
     total_cents: int | None = None
+
+
+class Badge(BaseModel):
+    count: int  # number on the cart button in the header, 0 if none
 
 
 class Review(BaseModel):
@@ -194,7 +203,7 @@ class NotteStore:
                 issues.append(found)
             else:
                 lines.append(found)
-        cart = traced("read_cart", "tool", self.read_cart)()
+        cart = traced("read_totals", "tool", self.read_totals)()
         if cart.total_cents is None:
             raise RuntimeError("could not read the cart total; stopping rather than guessing")
         items = sum(l.price_cents * l.quantity for l in lines)
@@ -230,10 +239,15 @@ class NotteStore:
             "or lentils)? List the allergens it contains or may contain, lower case. "
             f"For each of {self.restrictions}, if the page does not let you confirm it is "
             "absent or present, list it under unclear_for."))
-        verified = label.has_ingredient_or_allergen_info or label.single_whole_food
-        status = LabelStatus.VERIFIED if verified and not label.unclear_for else LabelStatus.MISSING
-        act_until(s, f"set the quantity to {packs} and add this item to the cart for "
-                     f"{self.profile.fulfillment}; stop once it is in the cart")
+        # A single whole food (plain rice, an onion, eggs) is its own ingredient list, so it is
+        # verified unless the label says it contains a restricted item. Anything else needs a
+        # label that settles every restriction; otherwise it is "missing" and gets rejected
+        # for restricted eaters by guardrails.unsafe_lines.
+        if label.single_whole_food or (label.has_ingredient_or_allergen_info and not label.unclear_for):
+            status = LabelStatus.VERIFIED
+        else:
+            status = LabelStatus.MISSING
+        traced("add_to_cart", "tool", self.add_to_cart)(packs)
         return CartLine(
             ingredient=need.ingredient, product=product.name,
             package_size=product.package_size or "", quantity=packs,
@@ -241,6 +255,33 @@ class NotteStore:
             by_weight=product.sold_by_weight, contains=label.allergens,
             supplies=packs * product.package_qty,
         )
+
+    def cart_count(self) -> int:
+        return self.session.scrape(response_format=Badge, instructions=(
+            "What number is shown on the cart button in the page header? 0 if none.")).count
+
+    def add_to_cart(self, packs: int) -> None:
+        """Click add, then check the cart badge went up. Never assume a click worked."""
+        s = self.session
+        if packs > 1:
+            s.act(f"set the quantity selector to {packs}", raise_on_failure=False)
+        before = self.cart_count()
+        for _ in range(2):
+            s.act(self.profile.add_button, raise_on_failure=False)
+            if self.cart_count() > before:
+                return
+        raise RuntimeError("clicked add to cart but the cart did not change")
+
+    def read_totals(self) -> CartView:
+        """Itemized total including fees, tip and tax. Reading checkout does not order."""
+        cart = self.read_cart()
+        if not self.profile.to_checkout:
+            return cart
+        act_until(self.session, self.profile.to_checkout, 3)
+        return self.session.scrape(response_format=CartView, instructions=(
+            "Read this checkout page: number of items, item subtotal, all fees added together "
+            "(delivery, service, bag, small basket), tip, estimated tax and the order total, all in "
+            "cents. Leave a value empty if not shown."))
 
     def read_cart(self) -> CartView:
         self.session.execute(type="goto", url=self.profile.cart_url)
@@ -264,7 +305,7 @@ class NotteStore:
 
     def submit(self, quote: Quote, auth: Authorization) -> Order:
         s = self.session
-        cart = traced("recheck_cart", "tool", self.read_cart)()
+        cart = traced("recheck_cart", "tool", self.read_totals)()
         if cart.total_cents is None or cart.total_cents > auth.max_charge_cents:
             return Order(total_cents=cart.total_cents or 0, status="failed")
         traced("go_to_review", "tool", act_until)(

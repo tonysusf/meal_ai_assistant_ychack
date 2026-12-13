@@ -7,7 +7,7 @@ from meal_agent import shopping
 from meal_agent.guardrails import cart_hash
 from meal_agent.models import Authorization, IngredientLine, IssueCode, LabelStatus
 from meal_agent.shopping import (
-    TARGET, Candidate, Candidates, CartView, Confirmation, Label, NotteStore, Review, choose,
+    TARGET, Badge, Candidate, Candidates, CartView, Confirmation, Label, NotteStore, Review, choose,
 )
 
 
@@ -23,6 +23,9 @@ class FakeSession:
         self.urls.append(url)
 
     def scrape(self, response_format, instructions):
+        if response_format is Badge:  # each add really lands in the cart
+            self.badge = getattr(self, "badge", 0) + 1
+            return Badge(count=self.badge)
         queue = self.pages[response_format]
         return queue.pop(0) if len(queue) > 1 else queue[0]
 
@@ -130,3 +133,10 @@ def test_unclear_submit_looks_for_existing_order(quoted):
     order = s.submit(quote, auth_for(quote, 3000))
     assert order.order_id == "912345"
     assert s.session.urls[-1] == TARGET.orders_url
+
+
+def test_add_that_does_not_land_is_an_error():
+    s = store({})
+    s.session.scrape = lambda response_format, instructions: Badge(count=1)
+    with pytest.raises(RuntimeError, match="cart did not change"):
+        s.add_to_cart(1)
