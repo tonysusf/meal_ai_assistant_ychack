@@ -3,7 +3,7 @@
 Deterministic on purpose: same inputs, same plan, so evals are reproducible.
 An LLM can later propose recipes, but eligibility, scaling and pantry math stay here.
 """
-from collections import defaultdict
+from collections import Counter, defaultdict
 
 from meal_agent.models import (
     Household, IngredientLine, MealSlot, PantryItem, Plan, Question, Recipe, WeekScope,
@@ -18,7 +18,7 @@ class NoEligibleRecipe(Exception):
 def eligible(recipe: Recipe, slot: MealSlot, household: Household, scope: WeekScope) -> bool:
     """Hard filters only: kind, cooking time, and every eater's strict restrictions."""
     return (recipe.kind == slot.kind
-            and recipe.prep_minutes <= scope.max_cook_minutes
+            and 0 <= recipe.prep_minutes <= scope.max_cook_minutes
             and not set(recipe.contains) & household.restrictions(slot.eaters))
 
 
@@ -39,14 +39,16 @@ def servings(slot: MealSlot, household: Household) -> float:
 
 
 def choose(slot: MealSlot, household: Household, scope: WeekScope, recipes: list[Recipe],
-           pantry: dict[str, PantryItem], taken: set[str], excluded: set[str]) -> Recipe:
-    candidates = [r for r in recipes
-                  if eligible(r, slot, household, scope)
-                  and r.id not in excluded
-                  and (r.id not in taken or slot.kind == "snack")]  # snacks may repeat
+           pantry: dict[str, PantryItem], taken: Counter[str], excluded: set[str]) -> Recipe:
+    allowed = [r for r in recipes if eligible(r, slot, household, scope)]
+    # Rotate through safe recipes when the week is longer than the menu.
+    repeat = sum(m.kind == slot.kind for m in scope.meals) > len(allowed)
+    candidates = [r for r in allowed if r.id not in excluded
+                  and (repeat or slot.kind == "snack" or not taken[r.id])]
     if not candidates:
         raise NoEligibleRecipe(slot.id)
-    return sorted(candidates, key=lambda r: (-score(r, slot, household, pantry), r.id))[0]
+    return min(candidates, key=lambda r: (0 if slot.kind == "snack" else taken[r.id],
+                                          -score(r, slot, household, pantry), r.id))
 
 
 def build(version: int, meals: dict[str, str], household: Household, scope: WeekScope,
@@ -91,7 +93,7 @@ def plan(household: Household, scope: WeekScope, recipes: list[Recipe],
     meals: dict[str, str] = {}
     for slot in scope.meals:
         meals[slot.id] = choose(slot, household, scope, recipes, pantry,
-                                set(meals.values()), excluded.get(slot.id, set())).id
+                                Counter(meals.values()), excluded.get(slot.id, set())).id
     return build(1, meals, household, scope, recipes, pantry)
 
 
@@ -108,7 +110,7 @@ def replan(current: Plan, meal_ids: list[str], household: Household, scope: Week
         excluded.setdefault(mid, set()).add(meals[mid])
     for slot in scope.meals:
         if slot.id in meal_ids:
-            others = {r for m, r in meals.items() if m != slot.id}
+            others = Counter(r for m, r in meals.items() if m != slot.id)
             meals[slot.id] = choose(slot, household, scope, recipes, pantry,
                                     others, excluded[slot.id]).id
     return build(current.version + 1, meals, household, scope, recipes, pantry)
