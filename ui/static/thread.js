@@ -154,7 +154,7 @@ function planCard(context, event, active, busy) {
         <div class="row">
           <button class="button primary grow" data-approve-menu ${busy ? 'disabled' : ''}>Approve menu</button>
         </div>
-        <p class="small">Nothing is priced or bought until you approve.</p>` : ''}
+        <p class="small">Swap shows demo estimates. Review the cart before ordering.</p>` : ''}
     </section>`;
   card.querySelector('.meals').append(...meals);
   return card;
@@ -373,7 +373,7 @@ export function thread(run, config, extras = {}) {
     const { type, data, seq } = event;
     const active = run.state === 'running' && run.waiting === seq;
     if (type === 'started') {
-      context.started = data;
+      context.started = { ...data, recipes: { ...data.recipes } };
       nodes.push(bubble('user', 'Plan this week'));
       nodes.push(bubble('agent', `On it. Planning ${data.scope.meals.length} ${data.scope.meals.length === 1 ? 'meal' : 'meals'}, staying under ${money(data.scope.cap_cents)}.`));
       for (const asked of data.wanted || []) nodes.push(step(`${asked.name} goes first: you asked for it`));
@@ -403,7 +403,9 @@ export function thread(run, config, extras = {}) {
       if (active) nodes.push(planCard(context, event, true, run.busy));
     } else if (type === 'menu_decision') {
       if (data.change.length) {
-        nodes.push(bubble('user', `Swap ${data.change.map(words).join(', ')}`));
+        if (data.replacement) context.started.recipes[data.replacement.id] = data.replacement;
+        const choice = data.replacement ? ` for ${data.replacement.name}` : '';
+        nodes.push(bubble('user', `Swap ${data.change.map(words).join(', ')}${choice}`));
       } else {
         nodes.push(planCard({ ...context, failed: null }, event, false, false));
         nodes.push(bubble('user', data.approved ? 'Menu approved' : 'Not this menu'));

@@ -48,8 +48,11 @@ async function follow() {
       const last = run.events.length ? run.events[run.events.length - 1].seq : 0;
       const latest = await api.run(run.id, last);
       if (mine !== generation) return;  // a replacement menu started during this request
-      take(latest);
       failures = 0;
+      // Keep the same menu buttons mounted while the user is clicking or tabbing to one.
+      if (!latest.events.length && latest.state === run.state && latest.note === run.note
+          && latest.error === run.error && latest.waiting === run.waiting) continue;
+      take(latest);
     } catch (error) {
       if (mine !== generation) return;
       failures += 1;
