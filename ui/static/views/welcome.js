@@ -23,6 +23,8 @@ let picking = null;  // which row's character library is open
 function load(data) {
   draft = {
     cap: data.cap_cents,
+    meals: data.meals_per_week,
+    minutes: data.max_cook_minutes,
     saved: !!data.saved,
     // A new household starts empty: one blank row, nothing filled in for them.
     people: (data.saved ? data.household.people : [{ name: '', kind: 'Adult' }]).map((p) => ({
@@ -38,6 +40,8 @@ function load(data) {
 function payload() {
   const body = {
     cap_cents: draft.cap,
+    meals_per_week: draft.meals,
+    max_cook_minutes: draft.minutes,
     people: draft.people.map((p) => ({
       id: p.id, name: p.name, kind: p.kind, is_pet: p.kind === 'Pet', portions: p.kind === 'Kid' && !p.id ? 0.5 : p.portions ?? 1,
       strict_restrictions: p.kind === 'Pet' ? [] : p.cant, likes: p.likesText, dislikes: p.dislikesText,
@@ -224,6 +228,20 @@ function limits(view, shell, config) {
       <div class="setting"><span><b>Ask me before every order</b><span class="small">This can't be turned off</span></span><b>Always</b></div>
     </div>
     <div class="card">
+      <label class="stack tight" for="minutes"><b>Cooking time</b>
+        <select id="minutes" class="select">
+          ${[30, 45, 60].map(n => `<option value="${n}" ${draft.minutes === n ? 'selected' : ''}>Up to ${n === 60 ? '1 hour' : n + ' minutes'}</option>`).join('')}
+        </select>
+        <span class="small">Per meal, including prep. Quicker recipes count too.</span>
+      </label>
+      <label class="stack tight" for="meals"><b>Meals per week</b>
+        <select id="meals" class="select">
+          ${[1, 2, 3, 4, 5, 6, 7].map(n => `<option value="${n}" ${draft.meals === n ? 'selected' : ''}>${n} ${n === 1 ? 'meal' : 'meals'}</option>`).join('')}
+        </select>
+        <span class="small">Cook on any days you like. Recipes may repeat.</span>
+      </label>
+    </div>
+    <div class="card">
       <label class="stack tight" for="where"><span class="label">Where Sous shops</span>
         <select id="where" class="select">
           <option value="fixture" ${demo.store === 'fixture' ? 'selected' : ''}>Demo store (no real order)</option>
@@ -238,6 +256,12 @@ function limits(view, shell, config) {
     </div>`);
   // Connecting a store is asked for later, in the chat, once a menu is approved.
   nav(shell, view, 'chat', 'Save and start planning');
+  for (const field of ['minutes', 'meals']) {
+    root.querySelector('#' + field).addEventListener('change', event => {
+      draft[field] = Number(event.target.value);
+      dirty = true;
+    });
+  }
   root.querySelector('#cap').addEventListener('input', (event) => {
     draft.cap = Math.round(Number(event.target.value) * 100) || 0;
     dirty = true;

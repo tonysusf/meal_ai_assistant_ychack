@@ -64,3 +64,63 @@ def test_hosted_demo_survives_new_instances(request_app):
     assert again["events"][-1]["type"] == "menu_approval"
     request_app("/api/memory/reset", {})
     assert request_app("/api/runs") == {"runs": []}
+
+
+@pytest.mark.parametrize("minutes", [30, 45, 60])
+@pytest.mark.parametrize("count", range(1, 8))
+def test_weekly_rules_reach_every_menu(request_app, count, minutes):
+    home = request_app("/api/household")
+    assert (home["meals_per_week"], home["max_cook_minutes"]) == (2, 45)
+    rules = {"meals_per_week": count, "max_cook_minutes": minutes}
+    request_app("/api/household", {"people": home["household"]["people"], "cap_cents": 20000, **rules})
+    saved = request_app("/api/household")
+    assert rules.items() <= saved.items()
+    run = request_app("/api/runs", {"scenario": "normal"}, status=201)
+    started = run["events"][0]["data"]
+    assert started["scope"]["max_cook_minutes"] == minutes
+    plan = next(e["data"]["plan"] for e in run["events"] if e["type"] == "plan")
+    assert list(plan["meals"]) == [f"dinner-{i}" for i in range(1, count + 1)]
+    recipes = list(plan["meals"].values())
+    assert "peanut_noodles" not in recipes
+    assert all(started["recipes"][r]["prep_minutes"] <= minutes for r in recipes)
+    assert len(set(recipes)) == min(count, 2 if minutes == 30 else 3)
+    assert max(recipes.count(r) for r in recipes) - min(recipes.count(r) for r in recipes) <= 1
+
+
+def test_weekly_rule_validation_and_inclusive_limits(request_app):
+    from meal_agent import evals, planner
+
+    home = {"people": [{"name": "Sam"}], "cap_cents": 3000}
+    for field, values in [("meals_per_week", [0, 8, 1.5, True, "2"]),
+                          ("max_cook_minutes", [0, 35, 61, 45.0, None])]:
+        for value in values:
+            request_app("/api/household", {**home, field: value}, status=400)
+    saved = request_app("/api/household", home)
+    assert (saved["meals_per_week"], saved["max_cook_minutes"]) == (2, 45)
+    household, recipes, scope, _ = evals.setup()
+    for limit in (30, 45, 60):
+        scope.max_cook_minutes = limit
+        for duration in (0, 15, 30, 31, 45, 46, 60, 61):
+            recipe = recipes[0].model_copy(update={"prep_minutes": duration})
+            assert planner.eligible(recipe, scope.meals[0], household, scope) == (duration <= limit)
+
+
+def test_changing_week_length_keeps_previous_meals(request_app):
+    home = {"people": [{"name": "Jo", "strict_restrictions": ["peanut"]}],
+            "cap_cents": 20000, "max_cook_minutes": 30}
+    request_app("/api/household", {**home, "meals_per_week": 7})
+    run = request_app("/api/runs", {"scenario": "normal"}, status=201)
+    path = "/api/runs/" + run["id"]
+    for kind in ("menu_approval", "cart_approval"):
+        event = run["events"][-1]
+        assert event["type"] == kind
+        reply = {"reply_to": run["waiting"], "approved": True}
+        if kind == "cart_approval":
+            reply["cart_hash"] = event["data"]["auth"]["cart_hash"]
+        request_app(path + "/reply", reply)
+        run = request_app(path)
+    request_app("/api/household", {**home, "meals_per_week": 1})
+    assert len(request_app(path + "/meals")["meals"]) == 7
+    request_app(path + "/meals/dinner-7/cooked", {"ratings": {"p1": "liked"}})
+    next_run = request_app("/api/runs", {"scenario": "normal"}, status=201)
+    assert len(next_run["events"][0]["data"]["scope"]["meals"]) == 1

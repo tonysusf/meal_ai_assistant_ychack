@@ -141,7 +141,7 @@ function planCard(context, event, active, busy) {
     <section class="card outlined plan" aria-label="This week's menu">
       <div class="stack tight">
         <h2 class="display">This week's menu</h2>
-        <p class="small">${scope.meals.length} meals for ${esc(household.people.map((p) => who(p.id)).join(' and '))} ·
+        <p class="small">${scope.meals.length} ${scope.meals.length === 1 ? 'meal' : 'meals'} for ${esc(household.people.map((p) => who(p.id)).join(' and '))} ·
           up to ${esc(scope.max_cook_minutes)} min cooking · hard cap ${cap}</p>
       </div>
       <ul class="meals"></ul>
@@ -370,7 +370,7 @@ export function thread(run, config, extras = {}) {
     if (type === 'started') {
       context.started = data;
       nodes.push(bubble('user', 'Plan this week'));
-      nodes.push(bubble('agent', `On it. Planning ${data.scope.meals.length} meals, staying under ${money(data.scope.cap_cents)}.`));
+      nodes.push(bubble('agent', `On it. Planning ${data.scope.meals.length} ${data.scope.meals.length === 1 ? 'meal' : 'meals'}, staying under ${money(data.scope.cap_cents)}.`));
       for (const asked of data.wanted || []) nodes.push(step(`${asked.name} goes first: you asked for it`));
       for (const skipped of data.last_choice || []) nodes.push(step(`${skipped.name} is my last choice this week: ${skipped.reason}`));
     } else if (type === 'browser') {

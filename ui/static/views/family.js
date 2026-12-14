@@ -21,7 +21,7 @@ function chips(values, outlined = false) {
   return row;
 }
 
-function overview(view, shell, { household, cap_cents, saved }) {
+function overview(view, shell, { household, cap_cents, saved, meals_per_week: meals, max_cook_minutes: minutes }) {
   if (!saved) {  // a new household: nobody is filled in for them
     shell.setStatus('Nobody yet');
     view.append(html`<div class="empty"><div class="card">
@@ -57,14 +57,19 @@ function overview(view, shell, { household, cap_cents, saved }) {
     if (headline) link.append(html`<span class="tag">${esc(headline)}</span>`);
     grid.append(link);
   }
-  const house = [money(cap_cents) + ' order cap', ...rules.map(r => 'No ' + r)];
+  const house = [
+    `${meals} ${meals === 1 ? 'meal' : 'meals'} per week`,
+    `Up to ${minutes === 60 ? '1 hour' : minutes + ' min'} per meal`,
+    money(cap_cents) + ' order cap', ...rules.map(r => 'No ' + r),
+  ];
   if (household.dinner_time) house.push('Dinner at ' + household.dinner_time);
   if (typeof household.store_brand_ok === 'boolean') {
     house.push(household.store_brand_ok ? 'Store brands OK' : 'No store brands');
   }
   const card = document.createElement('section');
   card.className = 'card outlined';
-  card.append(html`<h2 class="display">House rules</h2>`, chips(house));
+  card.append(html`<h2 class="display">House rules</h2>`, chips(house),
+    html`<a class="button" href="#/welcome/4">Edit meals, cooking time and budget</a>`);
   view.append(grid, card, html`<a class="button primary family-add" href="#/welcome/1">Edit household: people, rules, budget</a>`);
 }
 

@@ -112,12 +112,16 @@ def _live(store_name: str, restrictions: set[str], go, box: Mailbox) -> RunResul
 
 
 def at_home(saved: dict, household, scope):
-    """The saved household and cap laid over the fixture's week: same meals, these eaters."""
+    """Build weekly dinner slots from the household rules, including older saves."""
     home = Household.model_validate({"id": saved["household"]["id"],
                                      "people": [p for p in saved["household"]["people"] if not p.get("is_pet")]})
     eaters = [p.id for p in home.people]
-    meals = [MealSlot(id=m.id, kind=m.kind, eaters=eaters) for m in scope.meals]
-    return home, scope.model_copy(update={"meals": meals, "cap_cents": saved["cap_cents"]})
+    count = saved.get("meals_per_week", len(scope.meals))
+    meals = [MealSlot(id=f"dinner-{i}", kind="dinner", eaters=eaters) for i in range(1, count + 1)]
+    return home, scope.model_copy(update={
+        "meals": meals, "cap_cents": saved["cap_cents"],
+        "max_cook_minutes": saved.get("max_cook_minutes", scope.max_cook_minutes),
+    })
 
 
 def second_store() -> FixtureStore:
