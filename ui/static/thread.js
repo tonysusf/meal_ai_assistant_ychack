@@ -198,9 +198,9 @@ function cartLine(line) {
 function deliverCard(config, extras, id) {
   if (config?.instacart) return html`<section class="card lime">
     <h2 class="display">Shop this menu at Safeway</h2>
-    <p>Keep your groceries and add only what’s missing. You’ll review and check out on Instacart.</p>
+    <p>I'll connect to your Instacart if we haven't yet, then shop the list and tell you what I'm finding as I go. You see the total against your cap before anything is paid for.</p>
     <a class="button primary" href="#/instacart/${encodeURIComponent(id)}">Shop with Instacart</a>
-    <p class="small">The prices and approval below are for the demo store only.</p>
+    <p class="small">I keep what is already in your cart and add only what's missing.</p>
   </section>`;
   if (!config) return document.createDocumentFragment();
   const connected = config.live?.signed_in;
@@ -364,7 +364,12 @@ export function thread(run, config, extras = {}) {
   const context = { started: null, plan: null, quote: null, lastQuote: null, auth: null, answers: [], changed: [], failed: null };
   const recipeName = (id) => context.started?.recipes[id]?.name || title(id);
 
+  // With real Instacart shopping on, the chat hands over once the menu is approved: the shop,
+  // the total against the cap and the hand-off to checkout all happen on the Instacart screen.
+  // The practice store's cart is not shown, so there is one cart and one approval, the real one.
+  let handedOver = false;
   for (const event of run.events) {
+    if (handedOver) break;
     const { type, data, seq } = event;
     const active = run.state === 'running' && run.waiting === seq;
     if (type === 'started') {
@@ -402,8 +407,10 @@ export function thread(run, config, extras = {}) {
       } else {
         nodes.push(planCard({ ...context, failed: null }, event, false, false));
         nodes.push(bubble('user', data.approved ? 'Menu approved' : 'Not this menu'));
-        if (data.approved) nodes.push(step('Menu approved: building the cart at the store'));
+        const real = data.approved && config?.instacart && context.started?.store !== 'live';
+        if (data.approved) nodes.push(step(real ? 'Menu approved. Next: the shop' : 'Menu approved: building the cart at the store'));
         if (data.approved && context.started?.store !== 'live') nodes.push(deliverCard(config, extras, run.id));
+        handedOver = real;
       }
     } else if (type === 'comparison') {
       context.comparison = data;

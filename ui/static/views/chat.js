@@ -237,13 +237,17 @@ export function render(view, shell) {
     const note = view.querySelector('#feedback-note');
     const typed = note ? note.value : '';
     view.replaceChildren(...thread(run, config, extras));
+    // Real Instacart shopping on and the menu approved: the chat has handed over to the shop.
+    const handed = Boolean(config?.instacart && run.state === 'running'
+      && run.events.find((e) => e.seq === run.waiting)?.type === 'cart_approval');
     const restored = view.querySelector('#feedback-note');
     if (restored && typed) restored.value = typed;
     if (run.state === 'starting' || (run.state === 'running' && run.waiting == null)) {
       view.append(html`<div class="working" role="status">${esc(run.state === 'starting' ? run.note : 'Working…')}</div>`);
-    } else if (run.state !== 'running') {
-      view.append(html`<button class="button" data-new-run>Start again</button>`);
+    } else if (run.state !== 'running' || handed) {
+      view.append(html`<button class="button" data-new-run>${handed ? 'Plan a different week' : 'Start again'}</button>`);
     }
+    if (handed) shell.setStatus('Menu approved, ready to shop');
     if (nearBottom) view.scrollTop = view.scrollHeight;
   }
 
