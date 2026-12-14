@@ -312,3 +312,22 @@ def test_unconfirmed_account_keeps_viewer_open(monkeypatch, result):
     with pytest.raises(BridgeError, match="Account settings") as error:
         jobs.verify(None, "test", {"state": "login", "session_id": "test"})
     assert error.value.status == 409
+
+
+def test_an_unsure_cart_read_asks_the_account_page_before_sending_anyone_to_sign_in(monkeypatch):
+    monkeypatch.setattr(ic, "visit", lambda s, url: None)
+    unsure = ic.Snapshot(signed_in=False, safeway=True, subtotal=0, equivalent=0)
+    session = SimpleNamespace(act=lambda *a, **k: None, scrape=lambda **k: unsure)
+    item = {"ingredient": "broccoli", "unit": "head"}
+
+    # Signed in after all (the account page shows the email): the shop carries on.
+    monkeypatch.setattr(ic, "identity", lambda s: "owner")
+    assert ic.cart(session, item, []) == unsure
+
+    # Really signed out: the account page says so, and only then is a new sign-in asked for.
+    def signed_out(s):
+        raise ic.Reconnect
+
+    monkeypatch.setattr(ic, "identity", signed_out)
+    with pytest.raises(ic.Reconnect):
+        ic.cart(session, item, [])

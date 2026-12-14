@@ -166,7 +166,12 @@ def cart(s, item, rules):
         ),
     )
     if not snap.signed_in:
-        raise Reconnect
+        # The page reader can be unsure on an empty cart, where little on screen says who is
+        # signed in. Do not send the person to sign in again on that alone: the account page
+        # is the definite check. It raises Reconnect when nobody is signed in.
+        identity(s)
+        visit(s, STORE.cart_url)
+        s.act(STORE.open_cart, raise_on_failure=False)
     if not snap.safeway or snap.subtotal is None:
         raise Unreadable
     return snap
