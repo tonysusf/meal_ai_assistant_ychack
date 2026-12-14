@@ -192,7 +192,13 @@ function cartLine(line) {
 // ---- after the menu is approved: the moment to ask about real delivery ---------------
 // Nothing is asked for before this. A guest is offered an account, a signed-in person the
 // store connection. Either way this run carries on with the demo store.
-function deliverCard(config, extras) {
+function deliverCard(config, extras, id) {
+  if (config?.instacart) return html`<section class="card lime">
+    <h2 class="display">Shop this menu at Safeway</h2>
+    <p>Keep your groceries and add only what’s missing. You’ll review and check out on Instacart.</p>
+    <a class="button primary" href="#/instacart/${encodeURIComponent(id)}">Shop with Instacart</a>
+    <p class="small">The prices and approval below are for the demo store only.</p>
+  </section>`;
   if (!config) return document.createDocumentFragment();
   const connected = config.live?.signed_in;
   const guest = extras.authOn && !extras.signedIn;
@@ -394,7 +400,7 @@ export function thread(run, config, extras = {}) {
         nodes.push(planCard({ ...context, failed: null }, event, false, false));
         nodes.push(bubble('user', data.approved ? 'Menu approved' : 'Not this menu'));
         if (data.approved) nodes.push(step('Menu approved: building the cart at the store'));
-        if (data.approved && context.started?.store !== 'live') nodes.push(deliverCard(config, extras));
+        if (data.approved && context.started?.store !== 'live') nodes.push(deliverCard(config, extras, run.id));
       }
     } else if (type === 'comparison') {
       context.comparison = data;
