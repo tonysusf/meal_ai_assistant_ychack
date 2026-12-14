@@ -505,7 +505,9 @@ def tick(token):
                     db,
                     run,
                     "paused",
-                    "Shopping paused. Check the store and subtotal before resuming.",
+                    # The error's type name only (never its text, which can hold session URLs), so the
+                    # person on the screen can tell a timeout from a quota or a page that would not read.
+                    f"Shopping paused ({type(exc).__name__}). Check the store and subtotal before resuming.",
                 )
             return False
 
