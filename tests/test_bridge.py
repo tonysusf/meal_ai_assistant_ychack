@@ -1099,3 +1099,24 @@ def test_a_planned_meal_opens_to_its_recipe_and_a_note_on_why_it_was_chosen(api,
         assert kept["written_by"] is None and "Jo" in kept["why"]
     assert api("GET", f"/api/runs/{run['id']}/recipe?meal=brunch-9")[0] == 404
     api("POST", f"/api/runs/{run['id']}/cancel", {})
+
+
+def test_the_hosted_report_card_counts_smol_and_notte_when_real_shopping_is_set_up(tmp_path, monkeypatch):
+    from ui import report
+    from ui.hosted import DemoRuns
+
+    runs = DemoRuns(tmp_path, local=True)
+    for key in ("DATABASE_URL", "NOTTE_API_KEY", "SMOL_CLOUD_TOKEN", "TRACEROOT_API_KEY"):
+        monkeypatch.delenv(key, raising=False)
+    off = report.card(runs, 3000)
+    assert off["shopping"] is None and off["stack"]["smol"] is False and off["stack"]["notte"] is False
+
+    # Real shopping set up: jobs run in a smol cloud machine and drive a Notte browser.
+    monkeypatch.setattr(report, "shopping", lambda: {"cloud_worker": True, "jobs": 3, "complete": 2, "machines": 3,
+                                                     "last_machine": "m-abc123", "connected": 1})
+    on = report.card(runs, 3000)
+    assert on["stack"]["smol"] is True and on["stack"]["notte"] is True and on["shopping"]["complete"] == 2
+    assert set(on["shopping"]) == {"cloud_worker", "jobs", "complete", "machines", "last_machine", "connected"}  # counts only
+    # Without the smol token the worker cannot launch, so smol is not claimed.
+    monkeypatch.setattr(report, "shopping", lambda: {"cloud_worker": False, "jobs": 0})
+    assert report.card(runs, 3000)["stack"]["smol"] is False
