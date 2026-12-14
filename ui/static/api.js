@@ -41,6 +41,8 @@ export const api = {
   report: (fresh) => call('GET', `/api/report${fresh ? '?fresh=1' : ''}`),
   receipts: () => call('GET', '/api/receipts'),
   idea: (q, scenario) => call('GET', `/api/ideas?q=${encodeURIComponent(q)}&scenario=${encodeURIComponent(scenario)}`),
+  dinners: scenario => call('GET', `/api/ideas/library?scenario=${encodeURIComponent(scenario)}`),
+  removeDinner: (scenario, recipe_id) => call('POST', '/api/ideas/remove', { scenario, recipe_id }),
   pantryIdeas: (scenario) => call('GET', `/api/ideas/pantry?scenario=${encodeURIComponent(scenario)}`),
   want: (scenario, recipe, written) => call('POST', '/api/ideas/want', { scenario, recipe_id: recipe, ...(written ? { recipe: written } : {}) }),
   runs: () => call('GET', '/api/runs'),

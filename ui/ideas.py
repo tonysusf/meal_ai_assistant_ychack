@@ -34,6 +34,9 @@ def find(text: str, recipes: list[Recipe]) -> Recipe | None:
     for recipe in recipes:
         name = words(recipe.name)
         other = set().union(*(words(t) for t in recipe.tags), *(words(i.ingredient) for i in recipe.ingredients))
+        # Avoid matching an unknown dish on one word in a long library title.
+        if recipe.id.startswith("pdr_") and not (asked <= name | other or name <= asked):
+            continue
         score = 3 * len(asked & name) + len(asked & (other - name))
         if score > best_score:
             best, best_score = recipe, score
@@ -61,8 +64,10 @@ def card(recipe: Recipe, household: Household, scope: WeekScope, pantry: dict[st
     have, buy = [], []
     for i in recipe.ingredients:
         need = round(i.quantity * factor, 4)
-        (have if usable(pantry.get(i.ingredient)) >= need else buy).append(
-            IngredientLine(ingredient=i.ingredient, quantity=need, unit=i.unit, meal_ids=[]))
+        available = min(need, usable(pantry.get(i.ingredient)))
+        for target, qty in ((have, available), (buy, round(need - available, 4))):
+            if qty > 0:
+                target.append(IngredientLine(ingredient=i.ingredient, quantity=qty, unit=i.unit, meal_ids=[]))
     quote, issues = store.quote(buy) if buy else (None, [])
     return {
         "recipe_id": recipe.id, "name": recipe.name, "kind": recipe.kind, "prep_minutes": recipe.prep_minutes,

@@ -135,6 +135,7 @@ function starter(view, shell, redraw) {
       <button class="starter orchid" id="add-meal">
         <span class="stack tight"><span class="display">Add a meal</span><span class="small">Name a dish or an ingredient</span></span>${arrow}
       </button>
+      <a class="button" href="#/eat/library">Choose from the recipe library</a>
       <button class="starter sky" id="use-pantry">
         <span class="stack tight"><span class="display">Use what we have</span><span class="small">What the pantry already covers</span></span>${arrow}
       </button>
