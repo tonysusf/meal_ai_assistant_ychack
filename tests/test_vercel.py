@@ -154,3 +154,50 @@ def test_rebuild_draft_cannot_replace_an_approved_menu(request_app):
     request_app("/api/household", {**home, "meals_per_week": 4})
     request_app("/api/runs", {"replace_draft": old["id"]}, status=409)
     assert request_app(path)["events"][-1]["type"] == "cart_approval"
+
+
+def test_pick_a_library_swap_and_keep_the_other_three_dinners(request_app):
+    home = {"people": [{"name": "Jo", "strict_restrictions": ["peanut"]}],
+            "cap_cents": 20000, "meals_per_week": 4, "max_cook_minutes": 30}
+    request_app("/api/household", home)
+    run = request_app("/api/runs", {"scenario": "normal"}, status=201)
+    path = "/api/runs/" + run["id"]
+    menu = run["events"][-1]
+    assert menu["type"] == "menu_approval"
+    old = menu["data"]["meals"]
+    assert len(old) == 4
+    choices = request_app(path + "/swaps?meal=dinner-4")
+    options = {item["recipe_id"]: item for item in choices["choices"]}
+    assert "pdr_chicken-satay" not in options and "pdr_autumn-soup" not in options
+    assert old["dinner-4"] not in options
+    assert all(o["minutes"] <= 30 for o in options.values())
+    chosen = "pdr_aglio-e-olio"
+    assert options[chosen]["source"].endswith("/aglio-e-olio/")
+    payload = {"reply_to": choices["waiting"], "change": ["dinner-4"], "swap_id": chosen}
+    request_app(path + "/reply", {**payload, "swap_id": "pdr_chicken-satay"}, status=409)
+    request_app(path + "/reply", {**payload, "swap_id": "pdr_autumn-soup"}, status=409)
+    request_app(path + "/reply", {**payload, "replacement": {}}, status=400)
+    request_app(path + "/reply", payload)
+    request_app(path + "/reply", payload, status=409)
+    updated = request_app(path)
+    assert updated["events"][-1]["type"] == "menu_approval"
+    assert updated["events"][-1]["data"]["meals"] == old | {"dinner-4": chosen}
+    recipe = request_app(path + "/recipe?meal=dinner-4")
+    assert recipe["recipe_id"] == chosen and recipe["steps"]
+    request_app(path + "/reply", {"reply_to": updated["waiting"], "approved": True})
+    cart = request_app(path)["events"][-1]
+    assert cart["type"] == "cart_approval"
+    assert cart["data"]["total_cents"] == options[chosen]["total_cents"]
+    request_app(path + "/swaps?meal=dinner-4", status=409)
+
+
+def test_swap_estimates_use_pantry_answers_and_mark_over_budget(request_app):
+    home = {"people": [{"name": "Sam"}, {"name": "Jo"}], "cap_cents": 500, "meals_per_week": 2}
+    request_app("/api/household", home)
+    run = request_app("/api/runs", {}, status=201)
+    path = "/api/runs/" + run["id"]
+    request_app(path + "/reply", {"reply_to": run["waiting"], "quantity": 1})
+    choices = request_app(path + "/swaps?meal=dinner-1")
+    assert len(choices["choices"]) >= 30
+    assert all(item["over_cap"] for item in choices["choices"])
+    request_app(path + "/swaps?meal=dinner-5", status=404)
