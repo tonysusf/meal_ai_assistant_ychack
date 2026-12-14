@@ -265,6 +265,21 @@ class Run:
     def cancel(self) -> None:
         self._end("cancelled", "cancelled from the UI")
 
+    def supersede_draft(self, scope) -> None:
+        """Retire only a waiting, unapproved menu whose planning limits changed."""
+        with self.lock:
+            waiting = self.waiting()
+            original = next((e["data"]["scope"] for e in self.events if e["type"] == "started"), None)
+            approved = any(e["type"] == "menu_decision" and e["data"].get("approved") for e in self.events)
+            if (self.state != "running" or self.ended or approved or not original or not waiting
+                    or waiting["type"] not in ("question", "menu_approval")):
+                raise BridgeError("The menu is no longer an open draft.", 409)
+            if (len(original["meals"]) == len(scope.meals)
+                    and original["max_cook_minutes"] == scope.max_cook_minutes
+                    and original["cap_cents"] == scope.cap_cents):
+                raise BridgeError("The menu already uses the saved limits.", 409)
+            self.state, self.note = "cancelled", "Replaced after House rules changed"
+
     def summary(self) -> dict:
         """What a list of runs needs: how it ended and the numbers the evals score."""
         done = (self.finished_event() or {}).get("data", {})

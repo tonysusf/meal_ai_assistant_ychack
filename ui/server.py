@@ -256,8 +256,18 @@ def dispatch(runs: Runs, output: Path, method: str, parts: list[str], query: dic
         if method == "GET":
             return response({"runs": runs.list()})
         options = read_json()
+        previous = None
+        if "replace_draft" in options:
+            previous = runs.get(str(options["replace_draft"]))
+            # Carry forward only the original planning options. Read the household,
+            # requests and pantry again, just as for a fresh week.
+            options = {k: previous.args[k] for k in ("scenario", "store", "live_store", "contingency")
+                       if k in previous.args}
         if cart_jobs.enabled() and options.get("store") == "live":
             raise BridgeError("Use the Instacart cart after approving your menu.", 409)
+        if previous is not None:
+            runs.run_args(options)  # validate before retiring the draft
+            previous.supersede_draft(runs.home.setup()[2])
         return response(runs.start(options).view(), HTTPStatus.CREATED)
     if method == "POST" and parts == ["memory", "reset"]:
         read_json()
