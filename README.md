@@ -69,6 +69,11 @@ the browser's device toolbar. The server can approve an order, so it listens on
 
 1. **Family → Edit household** (or Settings → Household → Edit): add or rename people and
    pets, set what each can't eat (hard rules), likes and dislikes, and the cap per order.
+   In **Budget and limits**, choose 1–7 meals per week and up to 30, 45 or 60 minutes
+   per meal. The limit includes shorter recipes and recipes exactly at the limit.
+   Family → House rules links directly to these settings. Defaults are 2 meals and
+   45 minutes. New plans rotate eligible dinners when needed, with no fixed days.
+   The order cap still applies. Changing these rules keeps earlier plans intact.
    Each step saves, and the next plan uses it. Ends on the store connection, then Chat.
 2. **Chat → Plan the whole week**: answer the rice question, approve the menu, approve the
    cart. The order card shows the total against the cap.
@@ -98,7 +103,7 @@ run exactly as before; the approvals are extra gates.
 | `POST /api/runs/<id>/cancel` | Stop a run |
 | `GET /api/runs/<id>/meals` | What an ordered run planned, with scaled quantities and cook-along steps (`ui/cooking.json`) |
 | `POST /api/runs/<id>/meals/<meal>/cooked` | Cooked and rated: `{ratings: {person: loved\|liked\|okay\|skip\|didnt_try}, leftovers, again, note, minutes}`. One record per meal in `memory/meals_<scenario>.jsonl`, for #10 |
-| `GET /api/household`, `POST /api/household` | The household the app plans for and its cap: people and pets, strict restrictions, likes, dislikes, `cap_cents`. Saved in the user’s `memory/household.json`; every run uses it. `{reset: true}` goes back to the demo fixture |
+| `GET /api/household`, `POST /api/household` | The household the app plans for and its cap: people and pets, strict restrictions, likes, dislikes, `cap_cents`, `meals_per_week` (1–7), `max_cook_minutes` (30, 45 or 60). Saved in the user’s `memory/household.json`; every run uses it. `{reset: true}` goes back to the demo fixture |
 | `GET /api/store`, `POST /api/store/connect` | Start a private Notte session and choose **Open my private browser** to sign in. The user’s `memory/store.json` holds the profile ID, store, address and connection time. Requires `NOTTE_API_KEY` and a local UI server. |
 | `GET /api/ideas?q=`, `GET /api/ideas/pantry`, `POST /api/ideas/want` | Add a meal: the recipe a phrase matches (words against name, tags, ingredients; no LLM), as a card with who can eat it, what the pantry covers, what to buy and a demo-store price. "Add to the week" ranks it first in the next plan. Use what we have: recipes by how little they need bought |
 | `GET /api/receipts` | One receipt per confirmed order (lines, fees, total, approved maximum, cap; never payment details), total spent, and a time-saved estimate with its assumptions. Stored in each user’s `receipts/` directory |
