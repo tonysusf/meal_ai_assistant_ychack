@@ -7,7 +7,29 @@ export const back = 'chat';
 const states = { queued: 'Starting…', running: 'Shopping at Safeway', paused: 'Shopping paused',
   reconnect: 'Sign in to continue', cancelled: 'Shopping stopped', complete: 'Review your cart' };
 
-function summary(run) {
+// While she shops, Sous says what she is looking for, with one small thing about it (ui/extras.py).
+const talk = { key: '', notes: {}, open: null };
+
+function chatter(run, redraw) {
+  const key = run.items.map((i) => i.ingredient).join(',');
+  if (key && key !== talk.key) {
+    talk.key = key; talk.notes = {}; talk.open = null;
+    api.chatter(run.items.map((i) => i.ingredient)).then(({ items }) => { if (talk.key === key) { talk.notes = items; redraw(); } }).catch(() => {});
+  }
+  const said = run.items.filter((i) => ['done', 'review', 'adding'].includes(i.state));
+  const next = run.items.find((i) => ['pending', 'adding'].includes(i.state));
+  const lines = [...new Set([...said, ...(next && ['queued', 'running'].includes(run.state) ? [next] : [])])].slice(-3);
+  const bubbles = lines.map((item) => {
+    const note = talk.notes[item.ingredient] || { line: `Finding ${item.ingredient.replaceAll('_', ' ')} for you.` };
+    const open = talk.open === item.ingredient;
+    return `<div class="bubble agent shop-talk">${esc(note.line)}${note.topic ? `
+      <button class="chip" data-read="${esc(item.ingredient)}">${open ? 'Thanks!' : `Want to read about ${esc(note.topic)} while you wait?`}</button>
+      ${open ? `<p class="small">${esc(note.more)}</p>` : ''}` : ''}</div>`;
+  });
+  return bubbles.length ? `<div class="stack shop-chat" aria-live="polite">${bubbles.join('')}</div>` : '';
+}
+
+function summary(run, redraw) {
   const quantity = (n) => Number(n.toFixed(2));
   const lines = run.items.map(item => {
     const name = esc(item.ingredient.replaceAll('_', ' '));
@@ -24,6 +46,7 @@ function summary(run) {
     <p>${esc(run.message || 'You can close Sous and return here later.')}</p>
     <div class="row spread"><b>Grocery subtotal</b><b>${money(run.subtotal)} / ${money(run.budget)}</b></div>
     <p class="small">Includes existing groceries. Tax, fees and tips are extra.</p>
+    ${chatter(run, redraw)}
     <ul class="lines cart-progress">${lines.join('')}</ul>
   </section>`;
 }
@@ -33,6 +56,14 @@ export function render(view, shell) {
   let left = false;
   let timer;
   let busy = false;
+  let last = null;
+  const onRead = (event) => {
+    const read = event.target.closest('[data-read]');
+    if (!read || !last) return;
+    talk.open = talk.open === read.dataset.read ? null : read.dataset.read;
+    read.closest('section').replaceWith(summary(last, () => {}));
+  };
+  view.addEventListener('click', onRead);
   const feedback = document.createElement('div');
   feedback.className = 'stack';
   const button = (text, action, primary = false, parent = view) => {
@@ -107,7 +138,8 @@ export function render(view, shell) {
       view.append(html`<a class="button primary" href="#/chat">Plan meals in Chat</a>`);
     }
     if (run) {
-      view.append(summary(run));
+      last = run;
+      view.append(summary(run, () => { if (!left && last) view.querySelector('.shop-chat, .cart-progress')?.closest('section')?.replaceWith(summary(last, () => {})); }));
       if (run.state === 'paused' && link.signed_in)
         button('Recheck cart and resume', async () => { await api.cartAction(run.id, 'resume'); await load(); }, true);
       if (open) button('Stop shopping', async () => { await api.cartAction(run.id, 'cancel'); await load(); });
@@ -122,5 +154,5 @@ export function render(view, shell) {
     });
   }
   execute(load);
-  return () => { left = true; clearTimeout(timer); };
+  return () => { left = true; clearTimeout(timer); view.removeEventListener('click', onRead); };
 }

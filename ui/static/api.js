@@ -36,6 +36,8 @@ export const api = {
   household: (scenario) => call('GET', `/api/household?scenario=${encodeURIComponent(scenario)}`),
   config: () => call('GET', '/api/config'),
   evals: () => call('GET', '/api/evals'),
+  chatter: (items) => call('GET', `/api/chatter?items=${encodeURIComponent(items.join(','))}`),
+  recipeImage: (name) => call('GET', `/api/recipe-image?name=${encodeURIComponent(name)}`),
   report: (fresh) => call('GET', `/api/report${fresh ? '?fresh=1' : ''}`),
   receipts: () => call('GET', '/api/receipts'),
   idea: (q, scenario) => call('GET', `/api/ideas?q=${encodeURIComponent(q)}&scenario=${encodeURIComponent(scenario)}`),

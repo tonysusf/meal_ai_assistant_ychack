@@ -180,6 +180,8 @@ function starter(view, shell, redraw) {
 
 // One planned meal opened up over the chat: why Sous chose it, then the recipe itself. The note
 // shows straight away from the facts; OpenAI's warmer wording replaces it when it arrives.
+const pictures = {};
+
 function openRecipe(meal) {
   document.querySelector('.sheet')?.remove();
   const sheet = document.createElement('div');
@@ -194,6 +196,7 @@ function openRecipe(meal) {
   const fill = (r) => {
     sheet.firstElementChild.innerHTML = `
       <div class="row spread"><span class="tag">${esc(meal.replace('-', ' '))}</span><button class="chip" data-close>Close</button></div>
+      <img class="dish" id="dish" alt="" hidden>
       <h2 class="display">${esc(r.name)}</h2>
       <p class="small">${esc(r.prep_minutes)} min · serves ${esc(r.servings)} · for ${esc(r.for.join(', '))}</p>
       <section class="why"><h3 class="label">Why I picked this for you</h3><p id="why">${esc(r.why)}</p></section>
@@ -205,6 +208,11 @@ function openRecipe(meal) {
   };
   api.recipe(id, meal).then((r) => {
     fill(r);
+    // A picture of the dish, drawn by ChatGPT. It arrives when it arrives; the recipe does not wait.
+    (pictures[r.name] ||= api.recipeImage(r.name).catch(() => ({}))).then(({ image }) => {
+      const dish = sheet.querySelector('#dish');
+      if (dish && image) { dish.src = image; dish.alt = r.name; dish.hidden = false; }
+    });
     return api.recipe(id, meal, true);
   }).then((r) => { const why = sheet.querySelector('#why'); if (why && r.written_by) why.textContent = r.why; })
     .catch((error) => { if (!sheet.querySelector('#why')) sheet.firstElementChild.innerHTML = `<p class="notice">I couldn't open that recipe: ${esc(error.message)}</p><button class="chip" data-close>Close</button>`; });
