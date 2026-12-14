@@ -40,7 +40,7 @@ export const api = {
   receipts: () => call('GET', '/api/receipts'),
   idea: (q, scenario) => call('GET', `/api/ideas?q=${encodeURIComponent(q)}&scenario=${encodeURIComponent(scenario)}`),
   pantryIdeas: (scenario) => call('GET', `/api/ideas/pantry?scenario=${encodeURIComponent(scenario)}`),
-  want: (scenario, recipe) => call('POST', '/api/ideas/want', { scenario, recipe_id: recipe }),
+  want: (scenario, recipe, written) => call('POST', '/api/ideas/want', { scenario, recipe_id: recipe, ...(written ? { recipe: written } : {}) }),
   runs: () => call('GET', '/api/runs'),
   startRun: (options) => call('POST', '/api/runs', options),
   run: (id, after = 0) => call('GET', `/api/runs/${encodeURIComponent(id)}?after=${after}`),

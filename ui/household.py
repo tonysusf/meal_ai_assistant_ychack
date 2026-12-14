@@ -126,6 +126,9 @@ class HouseholdStore:
 
     def setup(self):
         """evals.setup(), for this household: (household, recipes, scope, spec)."""
+        from ui import book
+
         household, recipes, scope, spec = evals.setup()
+        recipes = recipes + book.recipes(self.path.parent)  # recipes the household added from chat
         household, scope = apply(self.saved(), household, scope)
         return household, recipes, scope, spec

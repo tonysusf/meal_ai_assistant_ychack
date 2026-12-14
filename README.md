@@ -25,7 +25,7 @@ cp -n .env.example .env   # fill in your keys; .env is gitignored
 | `SMOL_CLOUD_TOKEN` | Required for cloud mode (the default). Stays on the host. |
 | `TRACEROOT_API_KEY` | Optional. Turns on tracing. |
 | `TRACEROOT_HOST_URL` | Optional. Defaults to https://app.traceroot.ai. |
-| `OPENAI_API_KEY` | Turns on OpenAI for the chat box (`ui/llm.py`): it reads a message and picks which known recipe it means. Server-side only; on Vercel set it in Project → Settings → Environment Variables and redeploy. Without it the chat matches words. Safety, budget and approval rules stay in code either way. |
+| `OPENAI_API_KEY` | Turns on OpenAI for the chat box (`ui/llm.py`): it answers the message, picks a known recipe or writes a new one (ingredients and steps). Allergens in a written recipe are worked out again in code from the ingredient list. Sent to OpenAI: the message, known recipes, pantry and store item names, and the list of things nobody can eat; no names or accounts. Server-side only; on Vercel set it in Project → Settings → Environment Variables and redeploy. Without it the chat matches words. Safety, budget and approval rules stay in code either way. |
 | `OPENAI_MODEL` | Optional. Which OpenAI model to call (default `gpt-6.2-sol`). |
 | `ANTHROPIC_API_KEY` | Not used yet. |
 | `NOTTE_VIEWER` | Set to `1` for the CLI viewer. The app shows viewer links only to the originating user. |

@@ -27,7 +27,7 @@ from pathlib import Path
 from meal_agent import agent, evals, planner
 from meal_agent.agent import RunResult, run_week
 from meal_agent.events import Mailbox, WaitTimeout
-from meal_agent.models import Household, MealSlot, PantryItem
+from meal_agent.models import Household, MealSlot, PantryItem, Recipe
 from meal_agent.compare import BestPrice
 from meal_agent.pantry import Ledger
 from meal_agent.store import FixtureStore, Product
@@ -159,6 +159,9 @@ def _run(args: dict, out: Path, box: Mailbox) -> None:
     household, recipes, scope, spec = evals.setup()
     if args.get("home"):  # the household set up in the app (#32): its people, rules and cap
         household, scope = at_home(args["home"], household, scope)
+    # Recipes the household added from chat (ui/book.py): already checked and allergen-tagged.
+    have = {r.id for r in recipes}
+    recipes = recipes + [r for r in (Recipe.model_validate(x) for x in args.get("extra_recipes") or []) if r.id not in have]
     sc = scenario(spec, args.get("scenario", "memory_demo"))
     live = args.get("store", "fixture") == "live"
 

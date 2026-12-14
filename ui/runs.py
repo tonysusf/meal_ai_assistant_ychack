@@ -348,6 +348,11 @@ class Runs:
             wants = self.wants.get(scenario)
             if wants:
                 args["want_recipes"] = wants
+        from ui import book
+
+        added = book.recipes(self.memory)
+        if added:
+            args["extra_recipes"] = [r.model_dump(exclude={"penalty"}) for r in added]
 
         return args
 
@@ -425,3 +430,6 @@ class Runs:
                 f.unlink()
         self.kitchen.forget()
         self.wants.forget()
+        from ui import book
+
+        book.forget(self.memory)

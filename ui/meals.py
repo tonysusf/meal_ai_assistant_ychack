@@ -22,6 +22,8 @@ from meal_agent.models import Household, Recipe, WeekScope
 
 RATINGS = ("loved", "liked", "okay", "skip", "didnt_try")  # "didnt_try" is not a dislike
 LEFTOVERS = ("none", "some", "lots")
+from ui import book
+
 STEPS = Path(__file__).parent / "cooking.json"
 
 
@@ -41,7 +43,9 @@ def amount(quantity: float, unit: str, ingredient: str) -> str:
     return f"{number} {unit if quantity == 1 or unit != 'head' else 'heads'} {name}"
 
 
-def steps_for(recipe: Recipe, amounts: dict[str, str]) -> list[dict]:
+def steps_for(recipe: Recipe, amounts: dict[str, str], book: dict | None = None) -> list[dict]:
+    if book and recipe.id in book:  # a recipe added from chat carries its own method
+        return book[recipe.id]
     written = json.loads(STEPS.read_text(encoding="utf-8")).get(recipe.id)
     if not written:  # no written method for this recipe: say so rather than invent one
         return [
@@ -95,7 +99,7 @@ class Kitchen:
                 "recipe_id": recipe.id, "name": recipe.name, "prep_minutes": recipe.prep_minutes,
                 "servings": plan["servings"][slot.id],
                 "ingredients": [i | {"text": amounts[i["ingredient"]]} for i in ingredients],
-                "steps": steps_for(recipe, amounts),
+                "steps": steps_for(recipe, amounts, book.steps(self.memory)),
                 "cooked": cooked.get(f"meal:{run.id}:{slot.id}"),
             })
         return {"run": run.id, "ordered": done.get("status") == "ordered", "people": people, "meals": meals}

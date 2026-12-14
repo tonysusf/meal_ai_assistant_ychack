@@ -56,7 +56,8 @@ function useWhatWeHave(redraw) {
 }
 
 function want(recipe, redraw) {
-  api.want(demo.scenario, recipe).then(({ name }) => {
+  const card = said.find((entry) => entry[0] === 'card' && entry[1].recipe_id === recipe);
+  api.want(demo.scenario, recipe, card && card[1].recipe).then(({ name }) => {
     for (const entry of said) if (entry[0] === 'card' && entry[1].recipe_id === recipe) entry[1].added = true;
     said.push(['agent', `Added. ${name} is first in line when I plan the week. Nothing is bought until you approve the cart.`]);
   }).catch((error) => said.push(['agent', `I couldn't add that: ${error.message}`])).finally(redraw);
@@ -66,16 +67,22 @@ function mealCard(meal) {
   const blocked = Object.entries(meal.not_for).map(([who, rules]) => `${who} (${rules.join(', ').replace(/_/g, ' ')})`);
   return `
     <section class="card outlined idea" aria-label="${esc(meal.name)}">
-      <span class="tag">${esc(meal.kind)}</span>
+      <span class="tag">${esc(meal.kind)}${meal.generated ? ' · new recipe' : ''}</span>
       <h2 class="display">${esc(meal.name)}</h2>
       <p><b>Time:</b> ${esc(meal.prep_minutes)} min${meal.too_long ? ', longer than this week allows' : ''}</p>
       <p><b>For:</b> ${esc(meal.for.join(', ') || 'nobody')}${blocked.length ? `. <b>Not safe for:</b> ${esc(blocked.join(', '))}` : ''}</p>
       <p><b>You have:</b> ${esc(meal.have.join(', ') || 'none of it yet')}</p>
       <p><b>To buy:</b> ${meal.to_buy.length ? `${esc(meal.to_buy.join(', '))}. About ${money(meal.estimate_cents)} at the demo store, before fees` : 'nothing'}${
         meal.unavailable.length ? `. Out of stock: ${esc(meal.unavailable.join(', ').replace(/_/g, ' '))}` : ''}</p>
+      ${meal.generated ? `
+        <details class="recipe"><summary><b>The recipe</b> (serves ${esc(meal.servings)})</summary>
+          <ul>${meal.ingredients.map((i) => `<li>${esc(i)}</li>`).join('')}</ul>
+          <ol>${meal.steps.map((s) => `<li><b>${esc(s.title)}.</b> ${esc(s.text)}${s.minutes ? ` (${esc(s.minutes)} min)` : ''}</li>`).join('')}</ol>
+        </details>
+        <p class="small">Written for you by ChatGPT. Sous checked the ingredients against everyone's rules${meal.contains.length ? ` (contains ${esc(meal.contains.join(', ').replace(/_/g, ' '))})` : ''}; still read labels when you shop.</p>` : ''}
       ${meal.added ? '<p class="highlight"><b>In line for this week.</b></p>'
         : meal.can_plan ? `<div class="row"><button class="button primary grow" data-want="${esc(meal.recipe_id)}">Add to the week</button><button class="button" data-drop="${esc(meal.recipe_id)}">Not this</button></div>`
-        : `<p class="notice">I can't add this: ${blocked.length ? "it isn't safe for everyone at the table" : 'it does not fit this week'}.</p>`}
+        : `<p class="notice">I can't add this to the shop: ${blocked.length ? "it isn't safe for everyone at the table" : meal.generated && meal.unavailable.length ? 'the practice store does not carry everything for it. You can still cook from the recipe' : 'it does not fit this week'}.</p>`}
     </section>`;
 }
 
