@@ -819,7 +819,7 @@ def test_private_notte_sessions_across_guests_and_accounts(tmp_path, monkeypatch
     monkeypatch.setenv("NOTTE_VAULT_ID", "host-vault")
     monkeypatch.setenv("NOTTE_VIEWER", "1")
     monkeypatch.setenv("SESSION_SECRET", "x" * 48)
-    monkeypatch.setenv("DATABASE_URL", "mock")
+    monkeypatch.delenv("DATABASE_URL", raising=False)  # Legacy local store without Neon
     monkeypatch.setattr(auth, "authenticate", lambda email, *a, **kw: {"account": "a" * 64, "email": email})
     monkeypatch.setattr(auth, "save_google_user", lambda *args: None)
     monkeypatch.setattr(connect, "POLL_SECONDS", 0.02)

@@ -226,17 +226,42 @@ machine is deleted, even on failure; a 15-minute TTL bounds interrupted runs.
 - An order counts as complete only with a confirmed order ID.
 - Traces use synthetic IDs and exclude payment details and personal profile data.
 
-### Vercel phone demo
+### Vercel phone app
 
 Use the **Python** preset and repository root with default build settings.
 The WSGI entrypoint is `app:app` in `pyproject.toml`. No API keys are required.
 The local CLI and smol launch commands still use `main.py`.
 
-The hosted app runs the fixture store only. It never starts a browser or
-places real orders. Each request reconstructs the demo in temporary storage
+By default the hosted app uses a fixture store. Each request reconstructs the demo in temporary storage
 from a browser session cookie containing demo choices, ratings and feedback.
 Use sample data only. The cookie is limited to 40 actions or 3.7 KB encoded.
-**Settings → Forget** clears hosted history. Use the local server for live shopping.
+**Settings → Forget** clears hosted demo history.
+
+### Connect Instacart and build a Safeway cart
+
+Set `DATABASE_URL`, `NOTTE_API_KEY` and a stable `SESSION_SECRET` of at least
+32 bytes. Locally run `python -m migrations` and `python main.py --local ui`.
+Vercel applies migration 003 at build time. Also set `SMOL_CLOUD_TOKEN` on
+Vercel for background shopping and `CRON_SECRET` for daily expired profile
+cleanup. The worker needs HTTPS access to `/api/cart-worker` on the production
+domain or preview deployment. Deployment protection can block preview callbacks.
+
+1. Open **Settings → Manage Instacart → Connect Instacart**. Sign in and
+   complete any challenges inside the embedded Notte browser. Tap **Done**
+   to verify the same account in a fresh session. Sous stores a keyed account
+   fingerprint and profile ID in Neon. The browser profile stays at Notte.
+2. Approve a menu in Chat and choose **Build my Safeway cart**. Each approved
+   menu starts at most one run. Shopping continues after the tab closes while
+   the local server or hosted worker runs. Return to Settings for progress.
+3. Reconnect the same account if prompted to resume automatically. Review
+   flagged groceries and the actual subtotal in Instacart before checkout.
+   The budget includes existing groceries and excludes taxes, fees and tips.
+   Product and quantity checks depend on Notte interpreting the storefront.
+   Uncertain changes require review. Sous never submits the order.
+
+Signed-in connections persist until disconnected. Guest access expires after
+eight hours and cleanup runs periodically. Disconnecting leaves groceries
+in Instacart. Use separate databases and secrets for test and production.
 
 ### Email, Google and guest access
 
@@ -269,7 +294,7 @@ The backend verifies the Google ID token and browser challenge, then sets an
 encrypted HttpOnly session cookie for eight hours. Signing out clears this
 browser's session. Guest data stays separate. Keep the local server on loopback.
 
-### Private Notte sessions
+### Local file-based Notte sessions without Neon
 
 The UI server isolates store connections, viewer links, live runs and local files
 for each signed-in account (`outputs/accounts/<id>/`) and guest browser

@@ -5,6 +5,7 @@ import hmac
 import json
 import os
 import secrets
+import time
 from http.cookies import SimpleCookie
 
 from cryptography.fernet import Fernet, InvalidToken
@@ -39,11 +40,16 @@ class Auth:
         self.user = self._read(SESSION, LIFETIME) if self.enabled else None
         self.account = self.user["account"] if self.user else "guest"
         self.isolate_guests = isolate_guests
+        self.guest_expires_at = None
         if isolate_guests and not self.user:
             self.account = self._read(GUEST, LIFETIME)
             if not self.account:
                 self.account = secrets.token_hex(32)
                 self._set(GUEST, self.account, LIFETIME)
+                self.guest_expires_at = int(time.time()) + LIFETIME
+            else:
+                self.guest_expires_at = self.cipher(GUEST).extract_timestamp(
+                    self.cookies[GUEST].value.encode()) + LIFETIME
 
     def _key(self, purpose):
         message = f"sous:v1:{self.client_id}:{purpose}".encode()

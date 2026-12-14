@@ -11,10 +11,15 @@ dependencies = [
     "psycopg[binary]>=3.2,<4",
     "argon2-cffi>=25",
     "email-validator>=2",
+    "smolmachines>=1.40.5",
 ]
 
 [dependency-groups]
-host = ["python-dotenv>=1.2.4", "rich>=15.0.0", "smolmachines>=1.40.5", "pillow>=13"]
+host = [
+    "python-dotenv>=1.2.4",
+    "rich>=15.0.0",
+    "pillow>=13",
+]
 dev = ["pytest>=9.2.0"]
 
 [tool.uv]

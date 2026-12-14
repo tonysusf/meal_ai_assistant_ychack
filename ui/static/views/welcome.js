@@ -218,7 +218,7 @@ function limits(view, shell, config) {
   const live = config.live.stores;
   const root = frame(view, shell, 4, 'Budget and limits', 'Sous stops at the cap. It can never raise it.', `
     <div class="card lime">
-      <label class="setting" for="cap"><span><b>Hard cap per order</b><span class="small">Items, fees, tax and tip, all in</span></span>
+      <label class="setting" for="cap"><span><b>Hard cap per order</b><span class="small">${config.instacart ? 'Instacart uses the grocery subtotal before tax, fees and tip.' : 'Items, fees, tax and tip, all in'}</span></span>
         <span class="row">$<input class="field cap" id="cap" type="number" inputmode="decimal" min="5" max="1000" step="1" value="${esc((draft.cap / 100).toFixed(draft.cap % 100 ? 2 : 0))}"></span>
       </label>
       <div class="setting"><span><b>Ask me before every order</b><span class="small">This can't be turned off</span></span><b>Always</b></div>
@@ -347,6 +347,7 @@ export function render(view, shell) {
       else if (step === 2) cant(view, shell);
       else if (step === 3) likes(view, shell);
       else if (step === 4) limits(view, shell, config);
+      else if (config.instacart) shell.go('instacart');
       else if (step === 5) connect(view, shell);
       else stop = connected(view, shell, config, draw);
     };
