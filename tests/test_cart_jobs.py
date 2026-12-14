@@ -116,7 +116,7 @@ def store(monkeypatch):
     monkeypatch.setattr(ic, "start", start)
     monkeypatch.setattr(ic, "attach", sessions.__getitem__)
     monkeypatch.setattr(ic, "visit", lambda *args: None)
-    monkeypatch.setattr(ic, "identity", lambda s: "same-account")
+    monkeypatch.setattr(ic, "identity", lambda s, **kwargs: "same-account")
     monkeypatch.setattr(ic, "viewer", lambda s: s.session_id)
     tokens = []
     monkeypatch.setattr(
@@ -281,3 +281,34 @@ def test_wrong_account_is_blocked(monkeypatch):
     monkeypatch.setattr(ic, "identity", lambda s: "other")
     with pytest.raises(ic.Reconnect):
         ic.check_owner(None, "original")
+
+
+def test_account_menu_then_fresh_profile(monkeypatch):
+    monkeypatch.setenv("SESSION_SECRET", "x" * 48)
+    monkeypatch.setattr(ic.time, "sleep", lambda _: None)
+    visits = []
+    monkeypatch.setattr(ic, "visit", lambda s, url: visits.append(url))
+    responses = iter(["/store/account", "opened", "waiting", "person@example.org", "person@example.org"])
+    scripts = []
+
+    def evaluate(code):
+        scripts.append(code)
+        return next(responses)
+
+    browser = SimpleNamespace(evaluate_js=evaluate)
+    original = ic.identity(browser, interactive=True)
+    assert not visits and "@" not in original
+    assert "if (true)" in scripts[1] and "if (false)" in scripts[2]
+    ic.check_owner(browser, original)
+    assert visits == ["https://www.instacart.com/store/account"]
+
+
+@pytest.mark.parametrize("result", ["ambiguous", "outside", "login", "waiting"])
+def test_unconfirmed_account_keeps_viewer_open(monkeypatch, result):
+    monkeypatch.setattr(ic.time, "sleep", lambda _: None)
+    browser = SimpleNamespace(evaluate_js=lambda code: "/store/account" if code == "location.pathname" else result)
+    monkeypatch.setattr(ic, "attach", lambda _: browser)
+    monkeypatch.setattr(jobs, "release", lambda *args: pytest.fail("viewer closed"))
+    with pytest.raises(BridgeError, match="Account settings") as error:
+        jobs.verify(None, "test", {"state": "login", "session_id": "test"})
+    assert error.value.status == 409

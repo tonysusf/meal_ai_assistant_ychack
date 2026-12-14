@@ -246,16 +246,34 @@ def _open(db, auth, review):
 def verify(db, owner, link):
     if link["state"] not in ("login", "reconnect") or not link["session_id"]:
         raise BridgeError("Open Instacart sign-in first.", 409)
-    original = ic.identity(ic.attach(link["session_id"]))
+    try:
+        original = ic.identity(ic.attach(link["session_id"]), interactive=True)
+    except ic.Reconnect:
+        log.info("Instacart verification could not confirm the account in the viewer")
+        raise BridgeError(
+            "Finish signing in, then open Account settings in Instacart so your email is visible "
+            "and tap Done again.",
+            409,
+        ) from None
     if link["identity_hash"] and link["identity_hash"] != original:
         raise BridgeError("Sign in to the original account or disconnect to switch.", 409)
     release(db, owner, link["session_id"])
     fresh = ic.start(link["profile_id"])
     try:
-        ic.check_owner(fresh, original)
+        try:
+            ic.check_owner(fresh, original)
+        except ic.Reconnect:
+            log.info("Instacart verification could not confirm the saved profile")
+            raise BridgeError(
+                "Could not confirm the same account in a new browser. Refresh the connection and reconnect.",
+                409,
+            ) from None
         ic.visit(fresh, ic.STORE.cart_url)
         if not fresh.evaluate_js("location.pathname").startswith("/store/safeway"):
-            raise ic.Reconnect
+            raise BridgeError(
+                "Account verified, but Safeway did not open. Refresh the connection and check your delivery area.",
+                409,
+            )
     finally:
         fresh.stop()
     if not one(

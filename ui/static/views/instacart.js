@@ -33,28 +33,30 @@ export function render(view, shell) {
   let left = false;
   let timer;
   let busy = false;
-  const button = (text, action, primary = false) => {
+  const feedback = document.createElement('div');
+  feedback.className = 'stack';
+  const button = (text, action, primary = false, parent = view) => {
     const node = document.createElement('button');
     node.className = primary ? 'button primary' : 'button';
     node.textContent = text;
     node.onclick = () => execute(action);
-    view.append(node);
+    parent.append(node);
   };
 
   async function execute(action) {
     if (busy || left) return;
     busy = true;
     clearTimeout(timer);
-    const error = view.querySelector('[role=alert]');
-    error?.remove();
+    feedback.remove();
     shell.setStatus('Working…');
     try {
       await action();
     } catch (e) {
       if (!left) {
         shell.setStatus('Please retry');
-        view.prepend(html`<p class="notice" role="alert">${esc(e.message)}</p>`);
-        button('Refresh connection', load);
+        feedback.replaceChildren(html`<p class="notice" role="alert">${esc(e.message)}</p>`);
+        button('Refresh connection', load, false, feedback);
+        view.append(feedback);
       }
     } finally {
       busy = false;

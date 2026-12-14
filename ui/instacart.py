@@ -69,24 +69,70 @@ def visit_product(s, url):
         raise Reconnect
 
 
-def identity(s):
-    # Read only the account settings email, never the login form, cookies or password.
-    visit(s, "https://www.instacart.com/store/account")
-    for _ in range(5):
-        email = s.evaluate_js(r"""(() => {
-          if (document.querySelector('input[type=password]') || !location.pathname.startsWith('/store/account')) return '';
-          const text = document.querySelector('main')?.innerText || document.body.innerText;
-          const emails = [...new Set(text.match(/[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}/g) || [])];
-          return emails.length === 1 && /account settings|account info|your account|personal info/i.test(text)
-            ? emails[0].toLowerCase() : '';
-        })()""")
-        if email and "@" in email and "*" not in email:
+# The mobile account landing page can be just a menu. Follow only the account
+# settings controls, and never read login fields, editable inputs or cookies.
+_ACCOUNT_PROBE = r"""(() => {
+  if (!['https://www.instacart.com', 'https://instacart.com'].includes(location.origin) ||
+      !/^\/store\/account(?:\/|$)/.test(location.pathname)) return 'outside';
+  const visible = el => el.getClientRects().length > 0;
+  if ([...document.querySelectorAll('input[type=password], input[autocomplete=one-time-code]')]
+      .some(visible)) return 'login';
+  const root = document.querySelector('main') || document.body;
+  const text = root.innerText;
+  const settings = /account settings|account info|your account|personal info|account details|profile settings/i;
+  if (settings.test(text)) {
+    const values = [...root.querySelectorAll('input[type=email]:disabled, input[type=email][readonly]')]
+      .filter(visible).map(el => el.value);
+    const emails = new Set();
+    for (const value of [text, ...values]) {
+      for (const match of value.matchAll(/[^\s<>()\[\],:;]+@[^\s<>()\[\],:;]+/g)) {
+        const email = match[0].toLowerCase();
+        if (!/^[\w.+-]+@[\w.-]+\.[a-z]{2,}$/.test(email)) return 'ambiguous';
+        emails.add(email);
+      }
+    }
+    if (emails.size > 1) return 'ambiguous';
+    if (emails.size === 1) return [...emails][0];
+  }
+  if (NAVIGATE) {
+    const controls = [...root.querySelectorAll('a[href],button,[role=button],[role=link]')];
+    for (const label of [/^personal info(rmation)?$/i, /^account (info(rmation)?|details|settings)$/i,
+                         /^profile settings$/i]) {
+      const target = controls.find(el => visible(el) && !el.disabled &&
+        label.test((el.innerText || el.getAttribute('aria-label') || '').trim()));
+      if (!target) continue;
+      const link = target.closest('a[href]');
+      if (link && (link.origin !== location.origin || !/^\/store\/account(?:\/|$)/.test(link.pathname))) continue;
+      target.click();
+      return 'opened';
+    }
+  }
+  return 'waiting';
+})()"""
+
+
+def identity(s, *, interactive=False):
+    # Preserve a settings page the user already opened in the viewer.
+    path = s.evaluate_js("location.pathname") if interactive else ""
+    if path.rstrip("/") != "/store/account" and not path.startswith(
+        ("/store/account/settings", "/store/account/profile", "/store/account/personal")
+    ):
+        visit(s, "https://www.instacart.com/store/account")
+    opened = False
+    for attempt in range(10):
+        result = s.evaluate_js(_ACCOUNT_PROBE.replace("NAVIGATE", "false" if opened else "true"))
+        if result in ("login", "outside", "ambiguous"):
+            break
+        if result == "opened":
+            opened = True
+        elif "@" in result:
             return hmac.digest(
                 os.environ["SESSION_SECRET"].encode(),
-                ("instacart:" + email).encode(),
+                ("instacart:" + result).encode(),
                 hashlib.sha256,
             ).hex()
-        time.sleep(0.5)
+        if attempt < 9:
+            time.sleep(0.5)
     raise Reconnect
 
 
