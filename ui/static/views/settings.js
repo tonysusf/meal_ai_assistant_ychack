@@ -177,7 +177,7 @@ function demoCard(config) {
       </label>
       <label class="stack tight" for="store"><b>Store</b>
         <select id="store" class="select">
-          <option value="fixture" ${demo.store === 'fixture' ? 'selected' : ''}>Demo store (offline, no real order)</option>
+          <option value="fixture" ${demo.store === 'fixture' ? 'selected' : ''}>${config.instacart ? 'Price check at the practice store, then your real Instacart cart' : 'Demo store (offline, no real order)'}</option>
           ${config.mode === 'vercel' ? '' : `<option value="compare" ${demo.store === 'compare' ? 'selected' : ''}>Compare two demo stores, pick the cheapest all-in</option>`}
           ${config.live.stores.map((s) => `<option value="${esc(s)}" ${s === demo.store ? 'selected' : ''} ${config.live.ready ? '' : 'disabled'}>Live: ${esc(s.replace(/-/g, ' '))}${config.live.ready ? '' : ' (needs a Notte key)'}</option>`).join('')}
         </select>
