@@ -106,7 +106,12 @@ export function render(view, shell) {
         src="${esc(result.viewer)}"></iframe>`);
     button(review ? 'Close cart' : 'Done · Verify connection', async () => {
       if (review) await api.cancelStore();
-      else await api.verifyStore();
+      else {
+        await api.verifyStore();
+        // Signed in again with a shop waiting: carry straight on, no second button to find.
+        const now = await api.store();
+        if (now.signed_in && now.run?.state === 'paused') await api.cartAction(now.run.id, 'resume').catch(() => {});
+      }
       await load();
     }, true);
     if (!review) button('Cancel sign-in', async () => { await api.cancelStore(); await load(); });
