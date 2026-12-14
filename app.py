@@ -1,6 +1,8 @@
-"""Vercel WSGI entrypoint for the fixture-only phone demo. The CLI stays in main.py."""
+"""Vercel WSGI entrypoint for the phone app. The CLI stays in main.py."""
 import base64
 import json
+import os
+import hmac
 import mimetypes
 import time
 import zlib
@@ -13,6 +15,7 @@ from urllib.parse import parse_qs, urlsplit
 from cryptography.fernet import InvalidToken
 
 from ui.auth import Auth
+from ui import cart_jobs
 from ui.hosted import DemoRuns
 from ui.runs import BridgeError
 from ui.server import MAX_BODY, STATIC, dispatch
@@ -41,7 +44,20 @@ def read_actions(environ, name, cipher):
 
 
 def api(environ, method, parts, headers):
-    auth = Auth(environ.get("HTTP_COOKIE"), secure=True)
+    if parts == ["cart-cleanup"]:
+        secret = os.getenv("CRON_SECRET")
+        if method != "GET" or not secret or not hmac.compare_digest(
+                environ.get("HTTP_AUTHORIZATION", ""), "Bearer " + secret):
+            raise BridgeError("Forbidden", 403)
+        cart_jobs.sweep()
+        return {"ok": True}, 200
+    if parts == ["cart-worker"]:
+        bearer = environ.get("HTTP_AUTHORIZATION", "")
+        if method != "POST" or not bearer.startswith("Bearer ") or not cart_jobs.enabled():
+            raise BridgeError("Forbidden", 403)
+        return {"more": cart_jobs.tick(bearer[7:])}, 200
+    live = cart_jobs.enabled()
+    auth = Auth(environ.get("HTTP_COOKIE"), secure=True, isolate_guests=live)
     auth.check_account(environ.get("HTTP_X_SOUS_ACCOUNT"))
     body = {}
     if method == "POST":
@@ -60,11 +76,21 @@ def api(environ, method, parts, headers):
     if parts[:1] == ["auth"]:
         result = auth.handle(method, parts[1:], body, origin=environ.get("HTTP_ORIGIN"),
                              host=environ.get("HTTP_HOST"))
+        if live and method == "POST":
+            cart_jobs.expire_guest(auth)
         headers.extend(auth.headers)
         return result, 200
 
-    name = COOKIE + "_" + auth.account[:24] if auth.user else COOKIE
-    cipher = auth.cipher("history:" + auth.account) if auth.user else None
+    headers.extend(auth.headers)
+    def shopping(runs=None):
+        return cart_jobs.handle(auth, True, method, parts, body, environ.get("HTTP_ORIGIN"),
+                                environ.get("HTTP_HOST", ""), runs), 200
+
+    if live and parts[:1] in (["store"], ["cart-runs"]) and parts != ["cart-runs"]:
+        return shopping()
+
+    name = COOKIE + "_" + auth.account[:24] if auth.user or live else COOKIE
+    cipher = auth.cipher("history:" + auth.account) if auth.user or live else None
     if method == "POST" and parts == ["memory", "reset"]:
         headers.append(("Set-Cookie", f"{name}=; Path=/api; Max-Age=0; Secure; HttpOnly; SameSite=Lax"))
         return {"ok": True}, 200
@@ -77,6 +103,8 @@ def api(environ, method, parts, headers):
             runs.now = stamp
             dispatch(runs, output, "POST", path, {}, lambda: payload)
         runs.now = time.time_ns()
+        if live and parts == ["cart-runs"]:
+            return shopping(runs)
         result = dispatch(runs, output, method, parts, parse_qs(environ.get("QUERY_STRING", "")), lambda: body)
         if method == "POST":
             actions.append([runs.now, parts, body])

@@ -7,9 +7,10 @@ import * as chat from './views/chat.js';
 import * as eat from './views/eat.js';
 import * as family from './views/family.js';
 import * as settings from './views/settings.js';
+import * as instacart from './views/instacart.js';
 import * as welcome from './views/welcome.js';
 
-const routes = { chat, eat, family, settings, welcome };
+const routes = { chat, eat, family, settings, welcome, instacart };
 const view = document.getElementById('view');
 const dock = document.getElementById('dock');  // pinned above the tab bar; a screen may fill it
 const title = document.getElementById('title');

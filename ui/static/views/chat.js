@@ -21,7 +21,7 @@ function begin() {
   said.length = 0;
   start({
     scenario: demo.scenario, contingency: demo.contingency,
-    ...(demo.store === 'fixture' || demo.store === 'compare' ? { store: demo.store } : { store: 'live', live_store: demo.store }),
+    ...(config?.instacart && demo.store !== 'compare' ? { store: 'fixture' } : demo.store === 'fixture' || demo.store === 'compare' ? { store: demo.store } : { store: 'live', live_store: demo.store }),
   });
 }
 
@@ -145,8 +145,11 @@ function starter(view, shell, redraw) {
   const notice = view.querySelector('#bridge');
   api.config().then((loaded) => {
     config = loaded;
+    if (config.instacart && notice.isConnected) {
+      notice.before(html`<a class="button" href="#/instacart">Instacart · Connection and cart</a>`);
+    }
     const situation = config.scenarios.find((s) => s.id === demo.scenario)?.title || demo.scenario;
-    const where = demo.store === 'fixture' ? 'demo store' : demo.store === 'compare' ? 'comparing two demo stores'
+    const where = (config.instacart && demo.store !== 'compare') || demo.store === 'fixture' ? 'demo store' : demo.store === 'compare' ? 'comparing two demo stores'
       : `LIVE at ${demo.store.replace(/-/g, ' ')}`;
     notice.hidden = false;
     notice.textContent = `${situation}${demo.contingency ? '' : ', repair logic off'} · ${where} · hard cap ${money(config.cap_cents)}`;

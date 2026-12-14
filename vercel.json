@@ -1,6 +1,7 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "buildCommand": "python -m migrations",
+  "crons": [{"path": "/api/cart-cleanup", "schedule": "15 6 * * *"}],
   "git": {
     "deploymentEnabled": true
   }

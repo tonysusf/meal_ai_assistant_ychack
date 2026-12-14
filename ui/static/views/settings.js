@@ -181,7 +181,7 @@ function demoCard(config) {
           ${config.mode === 'vercel' ? '' : `<option value="compare" ${demo.store === 'compare' ? 'selected' : ''}>Compare two demo stores, pick the cheapest all-in</option>`}
           ${config.live.stores.map((s) => `<option value="${esc(s)}" ${s === demo.store ? 'selected' : ''} ${config.live.ready ? '' : 'disabled'}>Live: ${esc(s.replace(/-/g, ' '))}${config.live.ready ? '' : ' (needs a Notte key)'}</option>`).join('')}
         </select>
-        <span class="small">${config.live.signed_in
+        <span class="small">${config.instacart ? 'Shop with Instacart after approving a menu.' : config.live.signed_in
           ? 'A store account is signed in. A live run can place a real order after you approve.'
           : 'No store account is signed in. A live run builds the real cart and stops before checkout.'}</span>
       </label>
@@ -201,7 +201,12 @@ export function render(view) {
   Promise.all([api.config(), api.runs(), api.evals(), api.receipts()]).then(([config, { runs }, { results }, money_]) => {
     if (left) return;
     const titles = Object.fromEntries(config.scenarios.map((s) => [s.id, s.title]));
-    view.replaceChildren(accountCard(), limits(config), ...spending(money_, config), runsCard(runs, config, titles), evalsCard(results), demoCard(config));
+    const storeCard = config.instacart ? html`<section class="card">
+      <h2 class="display">Instacart</h2>
+      <p>Connect your account, follow shopping progress or review your Safeway cart.</p>
+      <a class="button primary" href="#/instacart">Manage Instacart</a>
+    </section>` : document.createDocumentFragment();
+    view.replaceChildren(accountCard(), storeCard, limits(config), ...spending(money_, config), runsCard(runs, config, titles), evalsCard(results), demoCard(config));
     view.querySelector('#scenario').addEventListener('change', (event) => setDemo({ scenario: event.target.value }));
     view.querySelector('#store').addEventListener('change', (event) => setDemo({ store: event.target.value }));
     view.querySelector('#contingency').addEventListener('click', (event) => {
