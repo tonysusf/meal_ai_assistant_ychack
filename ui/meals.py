@@ -44,6 +44,10 @@ def amount(quantity: float, unit: str, ingredient: str) -> str:
 
 
 def steps_for(recipe: Recipe, amounts: dict[str, str], book: dict | None = None) -> list[dict]:
+    from ui import dinners
+    if recipe.id in dinners.records():
+        return [{"title": title, "text": text, "minutes": None}
+                for title, text in zip(("Prepare", "Cook"), dinners.records()[recipe.id]["steps"])]
     if book and recipe.id in book:  # a recipe added from chat carries its own method
         return book[recipe.id]
     written = json.loads(STEPS.read_text(encoding="utf-8")).get(recipe.id)

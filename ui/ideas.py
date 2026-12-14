@@ -61,8 +61,10 @@ def card(recipe: Recipe, household: Household, scope: WeekScope, pantry: dict[st
     have, buy = [], []
     for i in recipe.ingredients:
         need = round(i.quantity * factor, 4)
-        (have if usable(pantry.get(i.ingredient)) >= need else buy).append(
-            IngredientLine(ingredient=i.ingredient, quantity=need, unit=i.unit, meal_ids=[]))
+        available = min(need, usable(pantry.get(i.ingredient)))
+        for target, qty in ((have, available), (buy, round(need - available, 4))):
+            if qty > 0:
+                target.append(IngredientLine(ingredient=i.ingredient, quantity=qty, unit=i.unit, meal_ids=[]))
     quote, issues = store.quote(buy) if buy else (None, [])
     return {
         "recipe_id": recipe.id, "name": recipe.name, "kind": recipe.kind, "prep_minutes": recipe.prep_minutes,

@@ -61,7 +61,7 @@ def latest_evals(output: Path) -> dict | None:
 def ideas_api(runs: Runs, method: str, parts: list[str], query: dict, read_json) -> dict:
     """Add a meal and use what we have (#31): GET /api/ideas?q=, GET /api/ideas/pantry, POST /api/ideas/want."""
     from meal_agent import evals, interactive
-    from ui import ideas
+    from ui import dinners, ideas
 
     household, recipes, scope, spec = runs.home.setup()
     body = read_json() if method == "POST" else {}
@@ -75,6 +75,26 @@ def ideas_api(runs: Runs, method: str, parts: list[str], query: dict, read_json)
     wants = runs.wants.get(scenario_id)
     kinds = {slot.kind for slot in scope.meals}
     avoid = {rule for person in household.people for rule in person.strict_restrictions}
+
+    def checked(recipe):
+        card = ideas.card(recipe, household, scope, pantry, store)
+        if recipe.id in dinners.records():
+            selected = [r for r in recipes if r.id in wants and r.id != recipe.id]
+            reason, total = dinners.check(selected + [recipe], household, scope, pantry, store)
+            card.update(can_plan=reason is None, reason=reason, selected_cents=total,
+                        source=dinners.source(recipe.id), added=recipe.id in wants)
+        return card
+
+    if method == "GET" and parts == ["library"]:
+        return {"recipes": [checked(r) for r in recipes if r.id in dinners.records()],
+                "limit": scope.max_cook_minutes, "slots": len(scope.meals), "cap_cents": scope.cap_cents,
+                "wants": wants}
+    if method == "POST" and parts == ["remove"]:
+        rid = body.get("recipe_id")
+        if not isinstance(rid, str) or rid not in dinners.records():
+            raise BridgeError("no such dinner", 404)
+        runs.wants.served(scenario_id, {rid})
+        return {"wants": runs.wants.get(scenario_id)}
 
     def new_card(recipe, steps, *rest):
         """The card for a recipe the model wrote: the usual checks, plus the recipe itself."""
@@ -107,7 +127,7 @@ def ideas_api(runs: Runs, method: str, parts: list[str], query: dict, read_json)
                 found = ideas.find(text, recipes)
         else:
             found = ideas.find(text, recipes)
-        match = ideas.card(found, household, scope, pantry, store) if found else None
+        match = checked(found) if found else None
         if written:
             match = new_card(*written, household, scope, pantry, store)
         return {"asked": text, "match": match,
@@ -132,7 +152,7 @@ def ideas_api(runs: Runs, method: str, parts: list[str], query: dict, read_json)
             return {"wants": runs.wants.add(scenario_id, written[0].id), "name": written[0].name}
         if recipe is None:
             raise BridgeError("no such recipe", 404)
-        if not ideas.card(recipe, household, scope, pantry, store)["can_plan"]:
+        if not checked(recipe)["can_plan"]:
             raise BridgeError("that recipe is not safe or not possible for this household, so it cannot be added", 409)
         return {"wants": runs.wants.add(scenario_id, recipe.id), "name": recipe.name}
     raise BridgeError("not found", 404)

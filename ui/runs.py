@@ -351,6 +351,10 @@ class Runs:
         from ui import book
 
         added = book.recipes(self.memory)
+        # Only explicitly requested library meals enter a run. Keep benchmark menus unchanged.
+        if any(w.startswith("pdr_") for w in args.get("want_recipes", [])):
+            from ui import dinners
+            added.extend(r for r in dinners.recipes(self.home.setup()[0]) if r.id in args["want_recipes"])
         if added:
             args["extra_recipes"] = [r.model_dump(exclude={"penalty"}) for r in added]
 

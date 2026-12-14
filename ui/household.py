@@ -140,4 +140,5 @@ class HouseholdStore:
         household, recipes, scope, spec = evals.setup()
         recipes = recipes + book.recipes(self.path.parent)  # recipes the household added from chat
         household, scope = apply(self.saved(), household, scope)
-        return household, recipes, scope, spec
+        from ui import dinners
+        return household, recipes + dinners.recipes(household), scope, spec
