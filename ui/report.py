@@ -39,6 +39,32 @@ def run_evals() -> dict:
     }
 
 
+def shopping() -> dict | None:
+    """Real Instacart shopping on this server (ui/cart_jobs.py), as counts only: no owners, no carts.
+
+    The hosted site builds a real cart through a Notte browser, driven by a job in a smol cloud
+    machine, and stops at a cart to review. None when that is not set up here.
+    """
+    from ui import cart_jobs
+
+    if not cart_jobs.enabled():
+        return None
+    out = {"cloud_worker": bool(os.getenv("SMOL_CLOUD_TOKEN")), "jobs": None}
+    try:
+        with cart_jobs.database() as db:
+            row = cart_jobs.one(db, """SELECT count(*) AS jobs,
+                count(*) FILTER (WHERE state='complete') AS complete,
+                count(machine_id) AS machines,
+                (SELECT machine_id FROM shopping_runs WHERE machine_id IS NOT NULL ORDER BY updated_at DESC LIMIT 1) AS last_machine,
+                (SELECT count(*) FROM instacart_connections WHERE state IN ('connected','review')) AS connected
+                FROM shopping_runs""")
+        out.update(jobs=row["jobs"], complete=row["complete"], machines=row["machines"],
+                   last_machine=row["last_machine"], connected=row["connected"])
+    except Exception:  # the counts are a nicety; the card still says what is switched on
+        pass
+    return out
+
+
 def card(runs, cap_cents: int, fresh: bool = False) -> dict:
     if fresh or "evals" not in _cache:
         _cache["evals"] = run_evals()
@@ -46,7 +72,9 @@ def card(runs, cap_cents: int, fresh: bool = False) -> dict:
     real = [r for r in mine if r["args"].get("store") == "live" and r.get("order_id")]
     traced = [r for r in mine if r.get("trace_id")]
     tracing_on = tracing.enabled()
+    shop = shopping() if runs.hosted else None
     return {
+        "shopping": shop,
         "evals": _cache["evals"],
         "cap_cents": cap_cents,
         "runs": len(mine),
@@ -54,8 +82,10 @@ def card(runs, cap_cents: int, fresh: bool = False) -> dict:
         "real_orders": [{"order_id": r["order_id"], "total_cents": r["total_cents"]} for r in real][:3],
         "stack": {
             "mode": "vercel" if runs.hosted else ("local" if runs.local else "smol cloud"),
-            "smol": not runs.hosted and not runs.local,
-            "notte": not runs.hosted and bool(os.getenv("NOTTE_API_KEY")),
+            # Hosted: Instacart shopping jobs run in a smol cloud machine and drive a Notte browser.
+            # From the laptop: every run is in a smol machine unless started with --local.
+            "smol": bool(shop and shop["cloud_worker"]) if runs.hosted else not runs.local,
+            "notte": bool(shop) if runs.hosted else bool(os.getenv("NOTTE_API_KEY")),
             "store_signed_in": not runs.hosted and bool(runs.link.profile_id()),
             "traceroot": tracing_on,
             "traceroot_url": (os.getenv("TRACEROOT_HOST_URL") or "https://app.traceroot.ai") if tracing_on else None,

@@ -19,14 +19,19 @@ function draw(card) {
   const e = card.evals, s = card.stack;
   const traces = s.traceroot_url
     ? ` <a href="${esc(s.traceroot_url)}" target="_blank" rel="noopener">Open TraceRoot</a>` : '';
+  const shop = card.shopping;
   const chore = card.real_orders.length
     ? card.real_orders.map((o) => line(true, `Real order placed: <b>${esc(o.order_id)}</b>, ${money(o.total_cents)}`))
-    : [line(false, s.mode === 'vercel'
-      ? 'Live checkout is switched off on this hosted page. Runs here use the practice store.'
-      : 'No real order placed from this server yet.')];
+    : shop ? [
+      line(true, 'After you approve a menu, the agent shops it on <b>real Instacart (Safeway)</b> and builds the cart'),
+      ...(shop.jobs == null ? [] : [
+        line(shop.complete > 0, `Real carts built end to end: <b>${shop.complete}</b> of ${shop.jobs} shopping job${shop.jobs === 1 ? '' : 's'} so far`),
+        line(shop.connected > 0, `Instacart accounts connected right now: <b>${shop.connected}</b>`)]),
+      line(null, 'It stops at a cart for you to review. Paying stays in your hands.'),
+    ] : [line(false, s.mode === 'vercel' ? 'Real shopping is not switched on for this deployment.' : 'No real order placed from this server yet.')];
   chore.push(card.runs ? line(card.ordered > 0, `${card.ordered} of your ${card.runs} run${card.runs === 1 ? '' : 's'} here went plan → approve → cart → order`)
     : line(null, 'No runs on this page yet. Plan a week in the app and this fills in.'));
-  if (s.mode !== 'vercel') chore.push(line(s.store_signed_in, s.store_signed_in ? 'Instacart account connected' : 'Instacart account not connected yet'));
+  if (s.mode !== 'vercel' && !shop) chore.push(line(s.store_signed_in, s.store_signed_in ? 'Instacart account connected' : 'Instacart account not connected yet'));
 
   const improve = e.error ? [line(false, `Evals could not run: ${esc(e.error)}`)] : [
     line(true, `Evals, run on this server ${new Date(e.at * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' })}: <b>${e.before_passed}/${e.total} before → ${e.after_passed}/${e.total} after</b> repair logic`),
@@ -46,8 +51,11 @@ function draw(card) {
   ];
 
   const stack = [
-    line(s.smol, s.smol ? 'Runs execute inside a <b>smol machine</b>' : `smol machine: not on this deployment (mode: ${esc(s.mode)})`),
-    line(s.notte, s.notte ? 'Shopping goes through a <b>Notte</b> browser' : 'Notte browser: not switched on here'),
+    line(s.smol, s.smol
+      ? (shop ? `Each Instacart shopping job runs in a <b>smol machine</b> (smol cloud)${shop.machines ? `: ${shop.machines} launched, latest <code>${short(shop.last_machine)}</code>` : ''}`
+        : 'Runs execute inside a <b>smol machine</b>')
+      : `smol machine: not on this deployment (mode: ${esc(s.mode)})`),
+    line(s.notte, s.notte ? `Instacart is driven through a <b>Notte</b> browser${shop ? ', one private session per account' : ''}` : 'Notte browser: not switched on here'),
     line(s.traceroot, s.traceroot ? `<b>TraceRoot</b> is on.${traces}` : 'TraceRoot: no key on this server'),
     ...(s.traceroot && !e.error && e.trace_ids.length ? [line(true, `${e.trace_ids.length} eval runs traced just now, e.g. <code>${short(e.trace_ids[0])}</code>`)] : []),
     ...(s.last_trace ? [line(true, `Your last run's trace: <code>${short(s.last_trace)}</code> <button class="chip" data-copy="${esc(s.last_trace)}">Copy ID</button>`)] : []),
