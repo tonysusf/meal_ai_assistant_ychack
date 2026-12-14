@@ -2,6 +2,7 @@
 //   #/eat                    the meals
 //   #/eat/cook/<meal>/<n>    one step at a time
 //   #/eat/rate/<meal>        each person's rating, leftovers, make again
+import { library } from './library.js';
 import { api, html, esc } from '../api.js';
 
 export const title = "This week's food";
@@ -46,6 +47,7 @@ function list(view, shell, eat) {
           <h2 class="display">Nothing to cook yet</h2>
           <p>Once a week is planned and ordered, every meal shows here, with the steps to cook it.</p>
           <a class="button primary" href="#/chat">Plan this week</a>
+          <a class="button" href="#/eat/library">Browse free recipes</a>
         </div>
       </div>`);
     return;
@@ -71,6 +73,7 @@ function list(view, shell, eat) {
       ${saved ? `<div class="notice"><b>Saved.</b> ${esc(saved)}</div>` : ''}
       <ul class="eat-list">${rows.join('')}</ul>
       <a class="button" href="#/chat">Want something else? Ask Sous</a>
+      <a class="button" href="#/eat/library">Browse free recipes</a>
     </div>`);
   saved = null;
 }
@@ -227,6 +230,7 @@ function rate(view, shell, eat, meal) {
 
 export function render(view, shell) {
   const [, screen, mealId, number] = location.hash.replace(/^#\/?/, '').split('/');
+  if (screen === 'library') return library(view, shell);
   let left = false;
   let cleanup = null;
   latest().then((eat) => {
