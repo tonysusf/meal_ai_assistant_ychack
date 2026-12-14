@@ -21,6 +21,8 @@
     POST /api/store/cancel, /api/store/disconnect
     GET  /api/receipts               receipts for confirmed orders, total spent, time-saved estimate
     GET  /api/evals                  latest eval results.json, if any
+    GET  /api/chatter?items=a,b      what Sous says while she looks for each item (OpenAI, else plain lines)
+    GET  /api/recipe-image?name=     a picture of a known recipe (OpenAI), as {image: data URL or null}
     GET  /api/report[?fresh=1]       the report card: stack status, evals run now, this visitor's runs
 
 Replies by event type:
@@ -211,6 +213,17 @@ def dispatch(runs: Runs, output: Path, method: str, parts: list[str], query: dic
         return response(ideas_api(runs, method, parts[1:], query, read_json))
     if method == "GET" and parts == ["receipts"]:
         return response(runs.receipts.summary())
+    if method == "GET" and parts == ["chatter"]:
+        from ui import extras
+
+        return response({"items": extras.chatter(query.get("items", [""])[0].split(","))})
+    if method == "GET" and parts == ["recipe-image"]:
+        from ui import extras
+
+        name = query.get("name", [""])[0]
+        if name not in {r.name for r in runs.home.setup()[1]}:  # only dishes Sous knows: no open prompt box
+            raise BridgeError("no such recipe", 404)
+        return response({"image": extras.picture(name)})
     if method == "GET" and parts == ["report"]:
         from ui import report
 

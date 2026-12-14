@@ -1120,3 +1120,35 @@ def test_the_hosted_report_card_counts_smol_and_notte_when_real_shopping_is_set_
     # Without the smol token the worker cannot launch, so smol is not claimed.
     monkeypatch.setattr(report, "shopping", lambda: {"cloud_worker": False, "jobs": 0})
     assert report.card(runs, 3000)["stack"]["smol"] is False
+
+
+def test_sous_chats_while_she_shops_and_draws_known_recipes_only(api, monkeypatch):
+    from ui import extras, llm
+
+    extras._chatter.clear(), extras._pictures.clear()
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    _, plain = api("GET", "/api/chatter?items=broccoli,soy_sauce")
+    assert plain["items"]["soy_sauce"] == {"line": "Finding soy sauce for you.", "topic": None, "more": None}
+    assert api("GET", "/api/recipe-image?name=Chicken+rice+bowl")[1] == {"image": None}  # no key, no picture
+
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-not-real")
+    fake = FakeOpenAI(json.dumps({"items": {"broccoli": {"line": "Finding some broccoli, lovely and green and full of vitamin C.",
+                                                           "topic": "vitamin C", "more": "Vitamin C is a vitamin found in many vegetables."}}}))
+    monkeypatch.setattr(extras.urllib.request, "urlopen", fake)
+    _, warm = api("GET", "/api/chatter?items=broccoli,lentils")
+    assert warm["items"]["broccoli"]["topic"] == "vitamin C" and warm["items"]["lentils"]["line"] == "Finding lentils for you."
+    assert "Sam" not in fake.requests[0].data.decode() and len(fake.requests) == 1
+
+    class Picture:
+        def __call__(self, request, timeout=None):
+            import io
+
+            self.sent = json.loads(request.data)
+            return io.BytesIO(json.dumps({"data": [{"b64_json": "QUJD"}]}).encode())
+
+    drawn = Picture()
+    monkeypatch.setattr(extras.urllib.request, "urlopen", drawn)
+    _, pic = api("GET", "/api/recipe-image?name=Chicken+rice+bowl")
+    assert pic["image"] == "data:image/jpeg;base64,QUJD" and "Chicken rice bowl" in drawn.sent["prompt"]
+    assert api("GET", "/api/recipe-image?name=anything+I+type")[0] == 404  # not an open prompt box
+    extras._chatter.clear(), extras._pictures.clear()

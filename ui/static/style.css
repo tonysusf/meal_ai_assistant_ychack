@@ -415,3 +415,8 @@ body.intro #view { padding: 0; background: #EFE5FC; }
 .sheet-card ul, .sheet-card ol { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
 .sheet-card .why { background: #D6F0FF; border: 2px solid #141414; border-radius: 16px; padding: 12px 14px; box-shadow: 3px 3px 0 #141414; display: grid; gap: 6px; }
 .app { position: relative; }
+
+/* A picture of the dish, and Sous chatting while she shops */
+.dish { width: 100%; aspect-ratio: 16 / 10; object-fit: cover; border: 2px solid #141414; border-radius: 16px; box-shadow: 3px 3px 0 #141414; }
+.shop-chat { gap: 8px; margin: 4px 0 8px; }
+.shop-talk { background: #D6F0FF; border: 2px solid #141414; border-radius: 16px 16px 16px 4px; padding: 10px 12px; display: grid; gap: 6px; justify-items: start; }
