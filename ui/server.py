@@ -1,6 +1,5 @@
 """HTTP API for the demo UI, plus the static pages. Issue #24.
 
-    GET  /api/household              read-only demo profiles and order cap
     GET  /api/config                 scenarios, mode, cap
     POST /api/runs                   start a run            {scenario, store, contingency, memory}
     GET  /api/runs                   runs started from this server
@@ -15,7 +14,7 @@
     GET  /api/ideas/pantry           recipes ranked by how little they need bought
     POST /api/ideas/want             ask for a recipe in the next plan  {scenario, recipe_id}
     GET  /api/household              the household the app plans for (saved, else the demo fixture) and the cap
-    POST /api/household              save it  {people: [...], cap_cents}  or  {reset: true}
+    POST /api/household              save it  {people: [...], cap_cents, meals_per_week, max_cook_minutes}  or  {reset: true}
     GET  /api/store                  the real store account: idle | opening | waiting | connected | failed
     POST /api/store/connect          start a private store sign-in for the requesting browser
     POST /api/store/cancel, /api/store/disconnect
@@ -204,8 +203,11 @@ def dispatch(runs: Runs, output: Path, method: str, parts: list[str], query: dic
             return response({"feedback": runs.save_feedback(run, read_json())})
         if len(parts) >= 3 and parts[2] == "meals":
             from meal_agent import evals
+            from ui.household import apply
 
-            household, recipes, scope, _ = runs.home.setup()
+            # Changes to Family rules apply only to new plans.
+            household, recipes, scope, _ = evals.setup()
+            household, scope = apply(run.args.get("home"), household, scope)
             try:
                 if method == "GET" and len(parts) == 3:
                     return response(runs.kitchen.meals(run, household, scope, recipes))

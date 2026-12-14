@@ -86,7 +86,14 @@ def clean(body: dict) -> dict:
         if key in body:
             household[key] = body[key] if key == "store_brand_ok" else str(body[key])[:20]
     Household.model_validate(planning_dict(household))  # must be something the planner accepts
-    return {"household": household, "cap_cents": cap}
+    count = body.get("meals_per_week", 2)
+    minutes = body.get("max_cook_minutes", 45)
+    if type(count) is not int or not 1 <= count <= 7:
+        raise HouseholdError("choose 1 to 7 meals per week")
+    if type(minutes) is not int or minutes not in (30, 45, 60):
+        raise HouseholdError("choose a cooking limit of 30, 45 or 60 minutes")
+    return {"household": household, "cap_cents": cap,
+            "meals_per_week": count, "max_cook_minutes": minutes}
 
 
 def planning_dict(household: dict) -> dict:
@@ -110,9 +117,11 @@ class HouseholdStore:
     def view(self) -> dict:
         """What the app shows and edits: the saved household, else the demo fixture."""
         saved = self.saved()
+        scope = evals.setup()[2]
+        defaults = {"meals_per_week": len(scope.meals), "max_cook_minutes": scope.max_cook_minutes}
         if saved:
-            return saved | {"saved": True}
-        return {"household": evals.load("household.json"), "cap_cents": evals.setup()[2].cap_cents, "saved": False}
+            return defaults | saved | {"saved": True}
+        return defaults | {"household": evals.load("household.json"), "cap_cents": scope.cap_cents, "saved": False}
 
     def save(self, body: dict) -> dict:
         data = clean(body)
