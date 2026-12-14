@@ -178,6 +178,18 @@ function starter(view, shell, redraw) {
 // shows straight away from the facts; OpenAI's warmer wording replaces it when it arrives.
 const pictures = {};
 
+// The approved menu's list on Instacart's own page (official API, ui/instacart_link.py). The tab is
+// opened straight away, inside the tap, so the browser does not block it as a pop-up.
+export function openList(id, button) {
+  const tab = window.open('', '_blank');
+  const label = button.textContent;
+  button.disabled = true;
+  button.textContent = 'Asking Instacart…';
+  api.instacartLink(id).then(({ url }) => { if (tab) tab.location = url; else location.href = url; })
+    .catch((error) => { tab?.close(); button.insertAdjacentHTML('afterend', `<p class="notice" role="alert">${esc(error.message)}</p>`); })
+    .finally(() => { button.disabled = false; button.textContent = label; });
+}
+
 // Keep the picker outside the polling thread so a redraw never loses the search or scroll position.
 async function openSwaps(meal) {
   document.querySelector('.sheet')?.remove();
@@ -349,6 +361,7 @@ export function render(view, shell) {
     if ('approveMenu' in data) reply({ approved: true });
     else if ('change' in data) openSwaps(data.change);
     else if ('recipe' in data) openRecipe(data.recipe);
+    else if ('listLink' in data) openList(data.listLink, button);
     else if ('quantity' in data) reply({ quantity: data.quantity === '' ? null : Number(data.quantity) });
     else if ('approveCart' in data) reply({ approved: true, cart_hash: data.approveCart });
     else if ('declineCart' in data) reply({ approved: false });

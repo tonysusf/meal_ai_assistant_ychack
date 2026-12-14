@@ -1,5 +1,6 @@
 import { api, esc, html, money } from '../api.js';
 import { signedIn } from '../auth.js';
+import { openList } from './chat.js';
 
 export const title = 'Instacart';
 export const back = 'chat';
@@ -62,6 +63,7 @@ export function render(view, shell) {
   let timer;
   let busy = false;
   let last = null;
+  let listLink = null;
   const onRead = (event) => {
     const read = event.target.closest('[data-read]');
     if (!read || !last) return;
@@ -123,6 +125,7 @@ export function render(view, shell) {
 
   async function load() {
     const link = await api.store();
+    if (listLink == null) listLink = await api.config().then((c) => Boolean(c.instacart_link)).catch(() => false);
     if (left) return;
     const run = link.run;
     const active = ['queued','running'].includes(run?.state);
@@ -173,6 +176,14 @@ export function render(view, shell) {
         </section>`);
       }
       button(run?.state === 'complete' && run.subtotal != null ? `Approve ${money(run.subtotal)} and check out on Instacart` : 'Review on Instacart', () => viewer(true), true);
+    }
+    if (plan && listLink) {
+      // The dependable way out when the shop stalls: Instacart's own page for the same list.
+      const out = document.createElement('button');
+      out.className = 'button';
+      out.textContent = 'Open this list on Instacart instead';
+      out.onclick = () => openList(plan, out);
+      view.append(out);
     }
     if (link.signed_in || reconnect) button('Disconnect Instacart', async () => {
       if (confirm('Stop shopping and remove this connection? Your groceries will stay in the cart.')) {

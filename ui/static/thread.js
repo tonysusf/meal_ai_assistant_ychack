@@ -201,6 +201,13 @@ function deliverCard(config, extras, id) {
     <p>I'll connect to your Instacart if we haven't yet, then shop the list and tell you what I'm finding as I go. You see the total against your cap before anything is paid for.</p>
     <a class="button primary" href="#/instacart/${encodeURIComponent(id)}">Shop with Instacart</a>
     <p class="small">I keep what is already in your cart and add only what's missing.</p>
+    ${config.instacart_link ? `<button class="button" data-list-link="${esc(id)}">Or open my list on Instacart</button>
+    <p class="small">That hands the list to Instacart's own page. You pick the store and add the items yourself.</p>` : ''}
+  </section>`;
+  if (config?.instacart_link) return html`<section class="card lime">
+    <h2 class="display">Take this list to Instacart</h2>
+    <p>I'll hand the list to Instacart's own page. You pick the store, add the items to your cart and check out there.</p>
+    <button class="button primary" data-list-link="${esc(id)}">Open my list on Instacart</button>
   </section>`;
   if (!config) return document.createDocumentFragment();
   const connected = config.live?.signed_in;

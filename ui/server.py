@@ -9,6 +9,7 @@
     POST /api/runs/<id>/cancel
     POST /api/runs/<id>/feedback     how the order was  {amount: just_right|too_much|ran_out, note}
     GET  /api/runs/<id>/meals        what the run planned, with cook-along steps
+    GET  /api/runs/<id>/instacart-link   the approved menu's list as a page on Instacart (official API)
     GET  /api/runs/<id>/recipe?meal=<slot>[&warm=1]   one planned meal: the recipe and why it was chosen
     POST /api/runs/<id>/meals/<meal>/cooked   cooked and rated  {ratings, leftovers, again, note, minutes}
     POST /api/memory/reset           forget pantry confirmations, cooked meals and ratings
@@ -225,6 +226,7 @@ def dispatch(runs: Runs, output: Path, method: str, parts: list[str], query: dic
             # Live shopping: which stores, whether Notte is set up, and whether a
             # signed-in store profile exists (needed to check out).
             "instacart": cart_jobs.enabled(),
+            "instacart_link": bool(os.getenv("INSTACART_API_KEY")),  # official list hand-off available
             "live": {"stores": [], "ready": False, "signed_in": False} if runs.hosted or cart_jobs.enabled() else {
                 "stores": interactive.live_stores(), "ready": bool(os.getenv("NOTTE_API_KEY")),
                 "signed_in": bool(runs.link.profile_id())},
@@ -308,6 +310,20 @@ def dispatch(runs: Runs, output: Path, method: str, parts: list[str], query: dic
             return response({"ok": True})
         if method == "POST" and parts[2:] == ["feedback"]:
             return response({"feedback": runs.save_feedback(run, read_json())})
+        if method == "GET" and parts[2:] == ["instacart-link"]:
+            # The approved menu's list, handed to Instacart's own shopping-list page (ui/instacart_link.py).
+            from ui import instacart_link
+
+            plans = [e["data"]["plan"] for e in run.events if isinstance(e.get("data"), dict) and e["data"].get("plan")]
+            approved = any(e["type"] == "menu_decision" and e["data"].get("approved") for e in run.events)
+            if not instacart_link.enabled():
+                raise BridgeError("the Instacart list link is not set up on this server", 404)
+            if not plans or not approved:
+                raise BridgeError("approve a menu first", 409)
+            url = instacart_link.link("This week's groceries from Sous", plans[-1]["to_buy"])
+            if not url:
+                raise BridgeError("Instacart did not return a list link. Try again in a moment.", 502)
+            return response({"url": url, "items": len(plans[-1]["to_buy"])})
         if method == "GET" and parts[2:] == ["recipe"]:
             # One planned meal opened up: the recipe and why it was chosen (ui/recipe_view.py).
             from meal_agent import interactive

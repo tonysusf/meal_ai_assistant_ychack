@@ -1152,3 +1152,69 @@ def test_sous_chats_while_she_shops_and_draws_known_recipes_only(api, monkeypatc
     assert pic["image"] == "data:image/jpeg;base64,QUJD" and "Chicken rice bowl" in drawn.sent["prompt"]
     assert api("GET", "/api/recipe-image?name=anything+I+type")[0] == 404  # not an open prompt box
     extras._chatter.clear(), extras._pictures.clear()
+
+
+def test_the_approved_list_can_be_handed_to_instacarts_own_page(api, monkeypatch):
+    from ui import instacart_link
+
+    instacart_link._links.clear()
+    monkeypatch.delenv("INSTACART_API_KEY", raising=False)
+    assert api("GET", "/api/config")[1]["instacart_link"] is False
+    _, run = api("POST", "/api/runs", {"scenario": "normal"})
+    for _ in range(300):
+        _, view = api("GET", f"/api/runs/{run['id']}")
+        waiting = next((e for e in view["events"] if e["seq"] == view["waiting"]), None)
+        if waiting and waiting["type"] == "menu_approval":
+            break
+        if waiting:
+            api("POST", f"/api/runs/{run['id']}/reply", {"reply_to": waiting["seq"], "quantity": 1})
+        time.sleep(0.05)
+    assert api("GET", f"/api/runs/{run['id']}/instacart-link")[0] == 404  # no key: not offered
+
+    sent = []
+
+    def instacart(request, timeout=None):
+        import io
+
+        sent.append(request)
+        return io.BytesIO(json.dumps({"products_link_url": "https://www.instacart.com/store/shopping_lists/abc"}).encode())
+
+    monkeypatch.setenv("INSTACART_API_KEY", "ic-test-not-real")
+    monkeypatch.setattr(instacart_link.urllib.request, "urlopen", instacart)
+    assert api("GET", "/api/config")[1]["instacart_link"] is True
+    assert api("GET", f"/api/runs/{run['id']}/instacart-link")[0] == 409 and not sent  # menu not approved yet
+
+    api("POST", f"/api/runs/{run['id']}/reply", {"reply_to": waiting["seq"], "approved": True})
+    for _ in range(100):
+        _, view = api("GET", f"/api/runs/{run['id']}")
+        if any(e["type"] == "menu_decision" for e in view["events"]):
+            break
+        time.sleep(0.05)
+    status, handed = api("GET", f"/api/runs/{run['id']}/instacart-link")
+    assert status == 200 and handed["url"].startswith("https://www.instacart.com/") and handed["items"] >= 1
+    request = sent[0]
+    assert request.full_url == "https://connect.instacart.com/idp/v1/products/products_link"
+    assert request.get_header("Authorization") == "Bearer ic-test-not-real"
+    body = json.loads(request.data)
+    assert body["link_type"] == "shopping_list" and len(body["line_items"]) == handed["items"]
+    assert "Sam" not in request.data.decode() and "Jo" not in json.dumps(body["line_items"])  # only the list goes
+    for item in body["line_items"]:
+        measure = item["line_item_measurements"][0]
+        assert "_" not in item["name"] and measure["quantity"] > 0
+        if measure["unit"] in instacart_link.WHOLE:
+            assert measure["quantity"] == int(measure["quantity"])  # whole things are rounded up
+    api("GET", f"/api/runs/{run['id']}/instacart-link")
+    assert len(sent) == 1  # the same list reuses its link
+    assert "ic-test-not-real" not in json.dumps(handed)
+    api("POST", f"/api/runs/{run['id']}/cancel", {})
+    instacart_link._links.clear()
+
+
+def test_instacart_list_lines_use_units_instacart_knows():
+    from ui import instacart_link
+
+    assert instacart_link.line({"ingredient": "soy_sauce", "quantity": 1.5, "unit": "tbsp"}) == {
+        "name": "soy sauce", "line_item_measurements": [{"quantity": 1.5, "unit": "tablespoon"}]}
+    assert instacart_link.line({"ingredient": "eggs", "quantity": 2.25, "unit": "each"})["line_item_measurements"] == [
+        {"quantity": 3.0, "unit": "each"}]
+    assert instacart_link.line({"ingredient": "chicken", "quantity": 0.75, "unit": "lb"})["line_item_measurements"][0]["unit"] == "pound"
