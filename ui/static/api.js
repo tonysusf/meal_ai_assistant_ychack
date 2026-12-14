@@ -48,6 +48,7 @@ export const api = {
   cancel: (id) => call('POST', `/api/runs/${encodeURIComponent(id)}/cancel`, {}),
   feedback: (id, feedback) => call('POST', `/api/runs/${encodeURIComponent(id)}/feedback`, feedback),
   meals: (id) => call('GET', `/api/runs/${encodeURIComponent(id)}/meals`),
+  recipe: (id, meal, warm) => call('GET', `/api/runs/${encodeURIComponent(id)}/recipe?meal=${encodeURIComponent(meal)}${warm ? '&warm=1' : ''}`),
   cooked: (id, meal, body) => call('POST', `/api/runs/${encodeURIComponent(id)}/meals/${encodeURIComponent(meal)}/cooked`, body),
   resetMemory: () => call('POST', '/api/memory/reset', {}),
 };

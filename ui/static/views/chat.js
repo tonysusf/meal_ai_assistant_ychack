@@ -178,6 +178,38 @@ function starter(view, shell, redraw) {
   });
 }
 
+// One planned meal opened up over the chat: why Sous chose it, then the recipe itself. The note
+// shows straight away from the facts; OpenAI's warmer wording replaces it when it arrives.
+function openRecipe(meal) {
+  document.querySelector('.sheet')?.remove();
+  const sheet = document.createElement('div');
+  sheet.className = 'sheet';
+  sheet.setAttribute('role', 'dialog');
+  sheet.setAttribute('aria-label', 'Recipe');
+  sheet.innerHTML = '<div class="sheet-card"><p class="working">Opening the recipe…</p></div>';
+  const close = () => sheet.remove();
+  sheet.addEventListener('click', (event) => { if (event.target === sheet || event.target.closest('[data-close]')) close(); });
+  document.querySelector('.app').append(sheet);
+  const id = run.id;
+  const fill = (r) => {
+    sheet.firstElementChild.innerHTML = `
+      <div class="row spread"><span class="tag">${esc(meal.replace('-', ' '))}</span><button class="chip" data-close>Close</button></div>
+      <h2 class="display">${esc(r.name)}</h2>
+      <p class="small">${esc(r.prep_minutes)} min · serves ${esc(r.servings)} · for ${esc(r.for.join(', '))}</p>
+      <section class="why"><h3 class="label">Why I picked this for you</h3><p id="why">${esc(r.why)}</p></section>
+      <h3 class="label">You will need</h3>
+      <ul>${r.ingredients.map((i) => `<li>${esc(i)}</li>`).join('')}</ul>
+      <h3 class="label">How to make it</h3>
+      <ol>${r.steps.map((s) => `<li><b>${esc(s.title)}.</b> ${esc(s.text)}${s.minutes ? ` (${esc(s.minutes)} min)` : ''}</li>`).join('')}</ol>
+      ${r.contains.length ? `<p class="small">Contains ${esc(r.contains.join(', ').replace(/_/g, ' '))}.</p>` : ''}`;
+  };
+  api.recipe(id, meal).then((r) => {
+    fill(r);
+    return api.recipe(id, meal, true);
+  }).then((r) => { const why = sheet.querySelector('#why'); if (why && r.written_by) why.textContent = r.why; })
+    .catch((error) => { if (!sheet.querySelector('#why')) sheet.firstElementChild.innerHTML = `<p class="notice">I couldn't open that recipe: ${esc(error.message)}</p><button class="chip" data-close>Close</button>`; });
+}
+
 export function render(view, shell) {
   household = null;  // look again each time Chat opens: it may just have been set up
   extras.authOn = authOn();
@@ -225,6 +257,7 @@ export function render(view, shell) {
     const data = button.dataset;
     if ('approveMenu' in data) reply({ approved: true });
     else if ('change' in data) reply({ change: [data.change] });
+    else if ('recipe' in data) openRecipe(data.recipe);
     else if ('quantity' in data) reply({ quantity: data.quantity === '' ? null : Number(data.quantity) });
     else if ('approveCart' in data) reply({ approved: true, cart_hash: data.approveCart });
     else if ('declineCart' in data) reply({ approved: false });

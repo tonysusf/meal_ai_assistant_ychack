@@ -123,7 +123,10 @@ function planCard(context, event, active, busy) {
           <span class="small">${recipe.prep_minutes == null ? '' : `${esc(recipe.prep_minutes)} min · `}for ${esc(slot.eaters.map(who).join(', '))}</span>
           ${rules.length ? `<span class="row wrap">${rules.map((r) => `<span class="tag rule">No ${esc(words(r))}</span>`).join('')}</span>` : ''}
         </div>
-        ${active ? `<button class="chip" data-change="${esc(slot.id)}" ${busy ? 'disabled' : ''}>Swap</button>` : ''}
+        <div class="stack tight meal-actions">
+          <button class="chip" data-recipe="${esc(slot.id)}">Recipe</button>
+          ${active ? `<button class="chip" data-change="${esc(slot.id)}" ${busy ? 'disabled' : ''}>Swap</button>` : ''}
+        </div>
       </li>`;
   });
 
