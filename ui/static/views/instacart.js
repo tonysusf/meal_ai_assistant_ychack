@@ -32,20 +32,24 @@ function chatter(run, redraw) {
 
 function summary(run, redraw) {
   const quantity = (n) => Number(n.toFixed(2));
+  const current = run.state === 'running' && run.items.find(i => ['pending', 'adding'].includes(i.state));
+  const waiting = { paused: 'Paused', reconnect: 'Waiting for sign-in', cancelled: 'Stopped' };
   const lines = run.items.map(item => {
     const name = esc(item.ingredient.replaceAll('_', ' '));
     const unit = esc(item.unit);
     const progress = item.initial == null ? '' :
       `Had ${quantity(item.initial)} · Now ${quantity(item.observed)} ${unit}`;
     const review = item.state === 'review' ? `<p class="notice">Needs review · ${esc(item.reason)}</p>` : '';
+    const status = item.state === 'adding' ? (item === current ? 'Confirming quantity…' : 'Quantity unconfirmed')
+      : item.state === 'pending' ? (item === current ? 'Checking…' : waiting[run.state] || 'Queued') : '';
     return `<li class="stack"><b>${name} · need ${quantity(item.target)} ${unit}</b>
-      <span class="small">${progress || (review ? '' : 'Checking…')}</span>${review}</li>`;
+      <span class="small">${[status, progress].filter(Boolean).join(' · ')}</span>${review}</li>`;
   });
   return html`<section class="card">
     <span class="label">Safeway · ${run.items.filter(i => ['done','review'].includes(i.state)).length} of ${run.items.length} checked</span>
     <h2 class="display">${esc(states[run.state])}</h2>
     <p>${esc(run.message || 'You can close Sous and return here later.')}</p>
-    <div class="row spread"><b>Grocery subtotal</b><b>${money(run.subtotal)} / ${money(run.budget)}</b></div>
+    <div class="row spread"><b>${run.state === 'paused' ? 'Last known subtotal' : 'Grocery subtotal'}</b><b>${money(run.subtotal)} / ${money(run.budget)}</b></div>
     <p class="small">Includes existing groceries. Tax, fees and tips are extra.</p>
     ${chatter(run, redraw)}
     <ul class="lines cart-progress">${lines.join('')}</ul>

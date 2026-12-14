@@ -52,18 +52,19 @@ def test_price_and_product_guard():
             assert kw["type"] == "goto"
 
         def scrape(self, **kw):
+            if kw["response_format"] is ic.SearchResult:
+                return ic.SearchResult(url=self.url)
             return self.detail
 
     page = ProductPage()
-    page.detail = ic.Product(
-        url="https://www.instacart.com/products/1", quantity=6, cents=400, suitable=True
-    )
+    page.url = "https://www.instacart.com/products/1"
+    page.detail = ic.Product(quantity=6, cents=400, suitable=True)
     assert ic.product(page, item, [], 6, 400)
     assert not ic.product(page, item, [], 6, 399)
     assert not ic.product(page, item, [], 5, 400)
     page.detail.suitable = False
     assert not ic.product(page, item, ["egg"], 6, 400)
-    page.detail.url = "https://other.example/products/1"
+    page.url = "https://other.example/products/1"
     assert not ic.product(page, item, [], 6, 400)
 
 
@@ -306,7 +307,9 @@ def test_account_menu_then_fresh_profile(monkeypatch):
 @pytest.mark.parametrize("result", ["ambiguous", "outside", "login", "waiting"])
 def test_unconfirmed_account_keeps_viewer_open(monkeypatch, result):
     monkeypatch.setattr(ic.time, "sleep", lambda _: None)
-    browser = SimpleNamespace(evaluate_js=lambda code: "/store/account" if code == "location.pathname" else result)
+    browser = SimpleNamespace(
+        evaluate_js=lambda code: "/store/account" if code == "location.pathname" else result
+    )
     monkeypatch.setattr(ic, "attach", lambda _: browser)
     monkeypatch.setattr(jobs, "release", lambda *args: pytest.fail("viewer closed"))
     with pytest.raises(BridgeError, match="Account settings") as error:
@@ -331,3 +334,78 @@ def test_an_unsure_cart_read_asks_the_account_page_before_sending_anyone_to_sign
     monkeypatch.setattr(ic, "identity", signed_out)
     with pytest.raises(ic.Reconnect):
         ic.cart(session, item, [])
+
+
+def test_transient_cart_read_reopens_drawer(monkeypatch, caplog):
+    monkeypatch.setattr(ic.time, "sleep", lambda _: None)
+    opened = []
+    monkeypatch.setattr(ic, "_open_cart", lambda s: opened.append(s))
+    snapshot = ic.Snapshot(signed_in=True, safeway=True, subtotal=200, equivalent=1)
+
+    def scrape(**kwargs):
+        if len(opened) == 1:
+            raise ic.ScrapeFailedError("sensitive error details")
+        return snapshot
+
+    session = SimpleNamespace(scrape=scrape, evaluate_js=lambda code: "/store/safeway")
+    assert ic.cart(session, {"ingredient": "eggs", "unit": "each"}, []) == snapshot
+    assert len(opened) == 2
+    assert "stage=cart" in caplog.text and "sensitive error details" not in caplog.text
+
+
+@pytest.mark.parametrize("stage", ["search", "product"])
+def test_unreadable_listing_skips_only_one_item(monkeypatch, stage):
+    monkeypatch.setattr(ic.time, "sleep", lambda _: None)
+    monkeypatch.setattr(ic, "visit_product", lambda *args: None)
+    monkeypatch.setattr(
+        ic, "cart", lambda *args: ic.Snapshot(signed_in=True, safeway=True, subtotal=0, equivalent=0)
+    )
+    attempts = []
+    writes = []
+
+    def scrape(**kwargs):
+        if stage == "product" and kwargs["response_format"] is ic.SearchResult:
+            return ic.SearchResult(url="/products/123")
+        attempts.append(kwargs["only_main_content"])
+        raise ic.ScrapeFailedError("empty response")
+
+    session = SimpleNamespace(scrape=scrape, evaluate_js=lambda code: "/store/safeway")
+    db = SimpleNamespace(execute=lambda sql, args: writes.append(args))
+    jobs.process_item(
+        db,
+        {"id": "test", "budget": 3000, "restrictions": []},
+        {"target": 1, "ingredient": "broccoli", "unit": "head", "state": "pending", "position": 0},
+        session,
+        "token",
+    )
+    assert attempts == [False, True]
+    assert writes[-1][0] == "review"
+
+
+def test_neon_unreadable_after_add_resumes_without_second_click(store, monkeypatch):
+    db, tokens, _ = store
+    user = person()
+    post(user, "store/connect")
+    post(user, "store/verify")
+    runs, run = plan()
+    rid = post(user, "cart-runs", {"plan_id": run.id}, runs)["id"]
+    db.execute("UPDATE shopping_run_items SET target=1 WHERE run_id=%s AND position=0", (rid,))
+    clicks = []
+    reads = iter([0, 0, None, 1])
+
+    def read(*args):
+        have = next(reads)
+        if have is None:
+            raise ic.Unreadable("cart")
+        return ic.Snapshot(signed_in=True, safeway=True, subtotal=100 * have, equivalent=have)
+
+    monkeypatch.setattr(ic, "cart", read)
+    monkeypatch.setattr(ic, "product", lambda *args: ("url", SimpleNamespace(cents=100, quantity=1)))
+    monkeypatch.setattr(ic, "add_one", lambda *args: clicks.append(1) or True)
+    assert not jobs.tick(tokens[0])
+    paused = jobs.summary(db, jobs.owner_key(user))
+    assert paused["state"] == "paused" and paused["items"][0]["state"] == "adding"
+    post(user, f"cart-runs/{rid}/resume")
+    assert jobs.tick(tokens[1])
+    assert jobs.summary(db, jobs.owner_key(user))["items"][0]["state"] == "done"
+    assert clicks == [1]

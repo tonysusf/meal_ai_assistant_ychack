@@ -421,7 +421,10 @@ def process_item(db, run, item, s, token):
     available = run["budget"] - before.subtotal
     if available <= 0:
         return mark("review", "Grocery budget reached.", have)
-    offer = ic.product(s, item, run["restrictions"], item["target"] - have, available)
+    try:
+        offer = ic.product(s, item, run["restrictions"], item["target"] - have, available)
+    except ic.Unreadable:
+        return mark("review", "Couldn't read the Safeway listing. Check this item manually.", have)
     if not offer:
         return mark(
             "review",
@@ -498,6 +501,14 @@ def tick(token):
                     """UPDATE instacart_connections SET state='reconnect'
                               WHERE owner=%s AND state='connected'""",
                     (run["owner"],),
+                )
+            except ic.Unreadable:
+                log.warning("Shopping paused: Safeway cart or subtotal could not be verified")
+                finish(
+                    db,
+                    run,
+                    "paused",
+                    "Couldn't verify the Safeway cart and subtotal. Resume to recheck before adding more.",
                 )
             except Exception as exc:  # noqa: BLE001 - redact SDK errors containing session URLs
                 log.warning("Shopping paused (%s)", type(exc).__name__)
