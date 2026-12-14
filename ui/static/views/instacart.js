@@ -9,6 +9,7 @@ const states = { queued: 'Starting…', running: 'Shopping at Safeway', paused: 
 
 // While she shops, Sous says what she is looking for, with one small thing about it (ui/extras.py).
 const talk = { key: '', notes: {}, open: null };
+const started = new Set();  // approved menus whose shop this page has already kicked off
 
 function chatter(run, redraw) {
   const key = run.items.map((i) => i.ingredient).join(',');
@@ -132,6 +133,13 @@ export function render(view, shell) {
       button(reconnect ? 'Reconnect Instacart' : 'Connect Instacart', () => viewer(false), true);
       if (link.state === 'login') button('Cancel sign-in', async () => { await api.cancelStore(); await load(); });
     } else if (!open && plan && run?.request_id !== plan) {
+      if (!started.has(plan)) {
+        // Arriving from "Shop with Instacart" on an approved menu is the go-ahead: start the shop.
+        started.add(plan);
+        view.append(html`<p class="working" role="status">Heading into Safeway with your list…</p>`);
+        await api.buildCart(plan);
+        return load();
+      }
       view.append(html`<p>Use this approved menu to add missing groceries to your real cart. Shopping continues in the background and stops before checkout.</p>`);
       button('Build my Safeway cart', async () => { await api.buildCart(plan); await load(); }, true);
     } else if (!run) {
@@ -145,7 +153,18 @@ export function render(view, shell) {
       if (open) button('Stop shopping', async () => { await api.cartAction(run.id, 'cancel'); await load(); });
       if (active) timer = setTimeout(() => execute(load), 4000);
     }
-    if (link.signed_in && !open) button('Review on Instacart', () => viewer(true), true);
+    if (link.signed_in && !open) {
+      if (run?.state === 'complete' && run.subtotal != null) {
+        const over = run.subtotal > run.budget;
+        view.append(html`<section class="card ${over ? '' : 'lime'}" aria-label="Your cart against your cap">
+          <span class="label">Your cart is ready</span>
+          <div class="row spread"><h2 class="display">${money(run.subtotal)}</h2><span>of your ${money(run.budget)} cap</span></div>
+          <p>${over ? 'That is over your cap, so have a look before you go further.' : 'That is inside your cap. Nothing has been paid for.'}
+            Approving opens your Instacart cart, where you check out and track the order. I never pay for anything myself.</p>
+        </section>`);
+      }
+      button(run?.state === 'complete' && run.subtotal != null ? `Approve ${money(run.subtotal)} and check out on Instacart` : 'Review on Instacart', () => viewer(true), true);
+    }
     if (link.signed_in || reconnect) button('Disconnect Instacart', async () => {
       if (confirm('Stop shopping and remove this connection? Your groceries will stay in the cart.')) {
         await api.disconnectStore();
