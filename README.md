@@ -26,6 +26,7 @@ cp -n .env.example .env   # fill in your keys; .env is gitignored
 | `TRACEROOT_API_KEY` | Optional. Turns on tracing. |
 | `TRACEROOT_HOST_URL` | Optional. Defaults to https://app.traceroot.ai. |
 | `OPENAI_API_KEY` | Turns on OpenAI for the chat box (`ui/llm.py`): it answers the message, picks a known recipe or writes a new one (ingredients and steps). Allergens in a written recipe are worked out again in code from the ingredient list. Sent to OpenAI: the message, known recipes, pantry and store item names, and the list of things nobody can eat; no names or accounts. Server-side only; on Vercel set it in Project → Settings → Environment Variables and redeploy. Without it the chat matches words. Safety, budget and approval rules stay in code either way. |
+| `INSTACART_API_KEY` | Optional. Turns on "Open my list on Instacart": the approved menu's list is sent to Instacart's Developer Platform API and the person finishes on Instacart's own page (`ui/instacart_link.py`). With a development key also set `INSTACART_API_URL=https://connect.dev.instacart.tools`. |
 | `OPENAI_MODEL` | Optional. Which OpenAI model to call (default `gpt-6.2-sol`). |
 | `ANTHROPIC_API_KEY` | Not used yet. |
 | `NOTTE_VIEWER` | Set to `1` for the CLI viewer. The app shows viewer links only to the originating user. |
