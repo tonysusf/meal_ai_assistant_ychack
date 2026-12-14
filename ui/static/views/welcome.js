@@ -241,7 +241,12 @@ function limits(view, shell, config) {
         <span class="small">Cook on any days you like. Recipes may repeat.</span>
       </label>
     </div>
-    <div class="card">
+    ${config.instacart ? `<div class="card stack tight">
+      <span class="label">Where Sous shops</span>
+      <b>Safeway, through your own Instacart</b>
+      <p class="small">After you approve a menu, Sous asks you to connect Instacart, adds what's missing to your real cart and stops before checkout. Paying is always yours to do.</p>
+      <a class="button" href="#/instacart">Connect Instacart now</a>
+    </div>` : `<div class="card">
       <label class="stack tight" for="where"><span class="label">Where Sous shops</span>
         <select id="where" class="select">
           <option value="fixture" ${demo.store === 'fixture' ? 'selected' : ''}>Demo store (no real order)</option>
@@ -249,7 +254,7 @@ function limits(view, shell, config) {
           ${live.map((s) => `<option value="${esc(s)}" ${s === demo.store ? 'selected' : ''} ${config.live.ready ? '' : 'disabled'}>${esc(s.replace(/-/g, ' '))}, a real order${config.live.ready ? '' : ' (needs a Notte key)'}</option>`).join('')}
         </select>
       </label>
-    </div>
+    </div>`}
     <div class="card">
       <span class="label">What's in the pantry?</span>
       <p class="small">Nothing to fill in. Sous asks only when a plan depends on something it isn't sure you have, and remembers the answer.</p>
@@ -266,7 +271,7 @@ function limits(view, shell, config) {
     draft.cap = Math.round(Number(event.target.value) * 100) || 0;
     dirty = true;
   });
-  root.querySelector('#where').addEventListener('change', (event) => setDemo({ store: event.target.value }));
+  root.querySelector('#where')?.addEventListener('change', (event) => setDemo({ store: event.target.value }));
 }
 
 // ---- 5 and 6: connect the store ------------------------------------------------------
@@ -296,6 +301,7 @@ function connect(view, shell) {
 function connected(view, shell, config, redraw) {
   const store = config.live.stores.find((s) => s.includes('instacart')) || config.live.stores[0];
   const done = '<div class="row cook-nav"><a class="button primary grow" href="#/chat">Plan my first week</a></div>';
+  if (config.instacart) { location.hash = '#/instacart'; return null; }  // real shopping lives on its own screen
   if (config.mode === 'vercel') {
     frame(view, shell, 6, 'Demo store only', 'This hosted version never opens a real store.', `
       <div class="card"><p>To shop at your own Instacart, run Sous on your computer. Everything else here works the same.</p></div>`);
