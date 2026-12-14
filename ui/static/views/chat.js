@@ -178,6 +178,69 @@ function starter(view, shell, redraw) {
 // shows straight away from the facts; OpenAI's warmer wording replaces it when it arrives.
 const pictures = {};
 
+// Keep the picker outside the polling thread so a redraw never loses the search or scroll position.
+async function openSwaps(meal) {
+  document.querySelector('.sheet')?.remove();
+  const id = run.id;
+  const waiting = run.waiting;
+  const sheet = document.createElement('div');
+  sheet.className = 'sheet';
+  sheet.setAttribute('role', 'dialog');
+  sheet.setAttribute('aria-label', 'Choose a replacement');
+  sheet.innerHTML = `<div class="sheet-card">
+    <div class="row spread"><span class="tag">${esc(meal.replace('-', ' '))}</span>
+      <button class="chip" data-close>Close</button></div>
+    <h2 class="display">Choose a replacement</h2>
+    <p role="status">Checking recipes and groceries…</p>
+    <input class="field" type="search" aria-label="Find a replacement" placeholder="Find a dinner" hidden>
+    <div class="stack" data-options></div>
+  </div>`;
+  document.querySelector('.app').append(sheet);
+  const status = sheet.querySelector('[role=status]');
+  const input = sheet.querySelector('input');
+  const list = sheet.querySelector('[data-options]');
+  sheet.querySelector('[data-close]').focus();
+  sheet.onkeydown = e => { if (e.key === 'Escape') sheet.remove(); };
+  sheet.onclick = e => {
+    if (e.target === sheet || e.target.closest('[data-close]')) sheet.remove();
+    const button = e.target.closest('[data-swap]');
+    if (!button) return;
+    if (run.id !== id || run.waiting !== waiting || run.busy) {
+      status.textContent = 'The menu changed. Close this list and try again.';
+      list.replaceChildren();
+      return;
+    }
+    sheet.remove();
+    reply({ change: [meal], swap_id: button.dataset.swap });
+  };
+  try {
+    const data = await api.swaps(id, meal);
+    if (!sheet.isConnected) return;
+    if (data.waiting !== waiting) throw new Error('The menu changed. Close this list and try again.');
+    sheet.querySelector('h2').textContent = `Replace ${data.current}`;
+    status.textContent = `${data.choices.length} alternatives · Demo total for the whole week, including fees. Your cap is ${money(data.cap_cents)}.`;
+    input.hidden = !data.choices.length;
+    function filter() {
+      const term = input.value.trim().toLowerCase();
+      const choices = data.choices.filter(r => r.name.toLowerCase().includes(term));
+      list.replaceChildren();
+      if (!choices.length) list.textContent = term ? 'No matches. Try a shorter name.' : 'No other dinners fit the current rules and store availability.';
+      for (const r of choices) list.append(html`
+        <div class="card stack tight">
+          <b>${esc(r.name)}</b>
+          <p class="small">${esc(r.minutes)} min · ${money(r.total_cents)} for the week${r.on_menu ? ' · Already on menu' : ''}</p>
+          ${r.over_cap ? '<p class="small"><b>Over budget</b> · More changes needed before ordering.</p>' : ''}
+          <div class="row spread">
+            <button class="chip" data-swap="${esc(r.recipe_id)}" aria-label="Choose ${esc(r.name)}">Choose</button>
+            ${r.source ? `<a class="small" target="_blank" rel="noopener noreferrer" href="${esc(r.source)}">Original recipe ↗</a>` : ''}
+          </div>
+        </div>`);
+    }
+    input.oninput = filter;
+    filter();
+  } catch (error) { status.textContent = error.message; }
+}
+
 function openRecipe(meal) {
   document.querySelector('.sheet')?.remove();
   const sheet = document.createElement('div');
@@ -284,7 +347,7 @@ export function render(view, shell) {
     if (!button || button.disabled) return;
     const data = button.dataset;
     if ('approveMenu' in data) reply({ approved: true });
-    else if ('change' in data) reply({ change: [data.change] });
+    else if ('change' in data) openSwaps(data.change);
     else if ('recipe' in data) openRecipe(data.recipe);
     else if ('quantity' in data) reply({ quantity: data.quantity === '' ? null : Number(data.quantity) });
     else if ('approveCart' in data) reply({ approved: true, cart_hash: data.approveCart });
@@ -316,6 +379,7 @@ export function render(view, shell) {
   if (!config) api.config().then((loaded) => { config = loaded; if (run.state) draw(); }).catch(() => {});
   return () => {
     left = true;
+    document.querySelector('.sheet')?.remove();
     unsubscribe();
     view.removeEventListener('click', onClick);
   };
