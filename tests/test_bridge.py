@@ -1008,3 +1008,55 @@ def test_the_report_card_states_only_what_is_true_on_this_server(api, monkeypatc
     assert stack["traceroot"] is False and stack["traceroot_url"] is None and stack["notte"] is False
     assert stack["openai"] is False and card["real_orders"] == []  # nothing real is claimed either
     assert card["cap_cents"] == api("GET", "/api/config")[1]["cap_cents"]
+
+
+def test_openai_can_write_a_new_recipe_and_the_code_still_decides_what_is_safe(api, monkeypatch):
+    from ui import llm
+
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-not-real")
+    steps = [{"title": "Scramble", "text": "Scramble the eggs and set aside.", "minutes": 3},
+             {"title": "Fry", "text": "Fry the rice with the peas, then fold the eggs back in.", "minutes": 8}]
+
+    def written(name, ingredients, contains=()):
+        return json.dumps({"intent": "add_meal", "recipe_id": None, "reply": "Here is one I wrote for you.", "recipe": {
+            "name": name, "kind": "dinner", "servings": 2, "prep_minutes": 20, "tags": ["rice"], "contains": list(contains),
+            "ingredients": [{"ingredient": i, "quantity": q, "unit": u} for i, q, u in ingredients], "steps": steps}})
+
+    fake = FakeOpenAI(written("Egg fried rice", [("rice", 0.5, "cup"), ("eggs", 2, "each"), ("peas", 1, "cup"), ("soy_sauce", 1, "tbsp")]))
+    monkeypatch.setattr(llm.urllib.request, "urlopen", fake)
+    _, found = api("GET", "/api/ideas?q=quick+fried+rice+with+egg&scenario=normal")
+    card = found["match"]
+    assert card["generated"] is True and card["recipe_id"] == "new_egg_fried_rice" and card["can_plan"] is True
+    assert len(card["steps"]) == 2 and "2 eggs" in card["ingredients"]
+    assert {"egg", "soy", "gluten"} <= set(card["contains"])  # the model declared none; the code found them
+    system = json.loads(fake.requests[0].data)["messages"][0]["content"]
+    assert '"peanut"' in system.split("AVOID:")[1].split("\n")[0]  # the rule is sent, the person's name is not
+    assert "Jo" not in system and "Sam" not in system
+
+    # Adding it keeps the recipe, puts it first in line, and the next plan uses it.
+    status, added = api("POST", "/api/ideas/want", {"scenario": "normal", "recipe_id": card["recipe_id"], "recipe": card["recipe"]})
+    assert status == 200 and added["wants"] == ["new_egg_fried_rice"] and added["name"] == "Egg fried rice"
+    _, run = api("POST", "/api/runs", {"scenario": "normal"})
+    for _ in range(200):
+        _, view = api("GET", f"/api/runs/{run['id']}")
+        started = next((e for e in view["events"] if e["type"] == "started"), None)
+        if started:
+            break
+        time.sleep(0.05)
+    assert [w["recipe_id"] for w in started["data"]["wanted"]] == ["new_egg_fried_rice"]
+    api("POST", f"/api/runs/{run['id']}/cancel", {})
+
+    # Peanuts the model did not declare are still caught, and the recipe is refused for Jo.
+    fake.content = written("Satay rice", [("rice", 0.5, "cup"), ("chicken", 1, "lb"), ("crushed_peanuts", 0.25, "cup")])
+    _, satay = api("GET", "/api/ideas?q=satay&scenario=normal")
+    assert "peanut" in satay["match"]["contains"] and "Jo" in satay["match"]["not_for"]
+    assert api("POST", "/api/ideas/want", {"scenario": "normal", "recipe": satay["match"]["recipe"]})[0] == 409
+
+    # Something the practice store does not carry can be cooked from, not shopped.
+    fake.content = written("Chicken tacos", [("chicken", 1, "lb"), ("corn_tortillas", 6, "each"), ("onion", 1, "each")])
+    _, tacos = api("GET", "/api/ideas?q=tacos&scenario=normal")
+    assert tacos["match"]["generated"] and tacos["match"]["can_plan"] is False and "corn_tortillas" in tacos["match"]["unavailable"]
+
+    # A malformed recipe is dropped rather than shown.
+    fake.content = json.dumps({"intent": "add_meal", "recipe_id": None, "reply": "Hmm.", "recipe": {"name": "Soup", "ingredients": "water"}})
+    assert api("GET", "/api/ideas?q=moon+cheese&scenario=normal")[1]["match"] is None

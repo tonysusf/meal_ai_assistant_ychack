@@ -70,6 +70,19 @@ def ideas_api(runs: Runs, method: str, parts: list[str], query: dict, read_json)
     pantry = ideas.pantry_state(runs.memory, scenario)
     store = evals.make_store(scenario.get("catalog"))
     wants = runs.wants.get(scenario_id)
+    kinds = {slot.kind for slot in scope.meals}
+    avoid = {rule for person in household.people for rule in person.strict_restrictions}
+
+    def new_card(recipe, steps, *rest):
+        """The card for a recipe the model wrote: the usual checks, plus the recipe itself."""
+        card = ideas.card(recipe, *rest)
+        card.update(generated=True, steps=steps, contains=recipe.contains, servings=recipe.servings,
+                    ingredients=[ideas.amount(i.quantity, i.unit, i.ingredient) for i in recipe.ingredients],
+                    recipe=recipe.model_dump(exclude={"penalty", "id"}) | {"steps": steps})
+        if card["unavailable"]:  # the practice store cannot supply it, so it cannot be planned and bought
+            card["can_plan"] = False
+        return card
+
     if method == "GET" and parts == []:
         text = query.get("q", [""])[0][:200]
         # OpenAI reads the message when a key is set on the server; without one, or if the
@@ -77,14 +90,24 @@ def ideas_api(runs: Runs, method: str, parts: list[str], query: dict, read_json)
         # what to buy) is worked out here, never by the model.
         from ui import llm
 
-        read = llm.understand(text, recipes)
+        units = {i.ingredient: i.unit for r in recipes for i in r.ingredients}
+        read = llm.understand(text, recipes, {
+            "kinds": kinds, "max_minutes": scope.max_cook_minutes, "avoid": avoid,
+            "pantry": [{"id": i.ingredient, "unit": i.unit} for i in pantry.values() if i.quantity > 0],
+            "store": [{"id": k, "unit": units.get(k, "each")} for k in store.catalog]})
+        found = written = None
         if read:
             found = next((r for r in recipes if r.id == read["recipe_id"]), None)
-            if found is None and read["intent"] == "add_meal":
+            if found is None and read["recipe"]:
+                written = llm.clean_recipe(read["recipe"], kinds, avoid)
+            if found is None and written is None and read["intent"] == "add_meal":
                 found = ideas.find(text, recipes)
         else:
             found = ideas.find(text, recipes)
-        return {"asked": text, "match": ideas.card(found, household, scope, pantry, store) if found else None,
+        match = ideas.card(found, household, scope, pantry, store) if found else None
+        if written:
+            match = new_card(*written, household, scope, pantry, store)
+        return {"asked": text, "match": match,
                 "known": [r.name for r in recipes], "wants": wants,
                 "intent": read["intent"] if read else None, "reply": read["reply"] if read else None,
                 "llm": llm.model() if read else None}
@@ -93,6 +116,17 @@ def ideas_api(runs: Runs, method: str, parts: list[str], query: dict, read_json)
                 "pantry": [ideas.amount(i.quantity, i.unit, i.ingredient) for i in pantry.values() if i.quantity > 0]}
     if method == "POST" and parts == ["want"]:
         recipe = next((r for r in recipes if r.id == body.get("recipe_id")), None)
+        if recipe is None and isinstance(body.get("recipe"), dict):
+            # A recipe the model wrote, sent back by the app: check and tag it again, then keep it.
+            from ui import book, llm
+
+            written = llm.clean_recipe(body["recipe"], kinds, avoid)
+            if written is None:
+                raise BridgeError("that recipe could not be read")
+            if not new_card(*written, household, scope, pantry, store)["can_plan"]:
+                raise BridgeError("that recipe is not safe or not possible for this household, so it cannot be added", 409)
+            book.add(runs.memory, *written)
+            return {"wants": runs.wants.add(scenario_id, written[0].id), "name": written[0].name}
         if recipe is None:
             raise BridgeError("no such recipe", 404)
         if not ideas.card(recipe, household, scope, pantry, store)["can_plan"]:

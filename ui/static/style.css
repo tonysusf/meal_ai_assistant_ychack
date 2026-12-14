@@ -399,3 +399,8 @@ body.intro #view { padding: 0; background: #EFE5FC; }
 .report-card li.note::before { border-style: dashed; }
 .report-card code { font-size: 12px; background: #FDF0D8; padding: 1px 5px; border-radius: 6px; }
 .report-card .chip { font-size: 11px; padding: 1px 8px; }
+
+/* A recipe the model wrote, inside a meal card */
+.recipe { background: #fff; border: 2px solid var(--line, #EBDDBF); border-radius: 12px; padding: 8px 12px; }
+.recipe summary { cursor: pointer; }
+.recipe ul, .recipe ol { margin: 8px 0 4px; padding-left: 20px; display: grid; gap: 4px; }
