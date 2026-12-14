@@ -4,7 +4,8 @@
     POST /api/runs                   start a run            {scenario, store, contingency, memory}
     GET  /api/runs                   runs started from this server
     GET  /api/runs/<id>?after=<seq>  state, the event being waited on, events after seq
-    POST /api/runs/<id>/reply        answer the waiting event  {reply_to, ...}
+    GET  /api/runs/<id>/swaps        eligible alternatives and whole-menu demo totals  ?meal=dinner-1
+    POST /api/runs/<id>/reply        answer the waiting event  {reply_to, ...} or {reply_to, change: [meal], swap_id}
     POST /api/runs/<id>/cancel
     POST /api/runs/<id>/feedback     how the order was  {amount: just_right|too_much|ran_out, note}
     GET  /api/runs/<id>/meals        what the run planned, with cook-along steps
@@ -281,8 +282,29 @@ def dispatch(runs: Runs, output: Path, method: str, parts: list[str], query: dic
             except ValueError:
                 raise BridgeError("after must be a number") from None
             return response(run.view(after))
+        if method == "GET" and parts[2:] == ["swaps"]:
+            from ui import dinners
+            options, _ = dinners.swaps(run, query.get("meal", [""])[0])
+            return response(options)
         if method == "POST" and parts[2:] == ["reply"]:
-            run.reply(read_json())
+            # Resolve ids here. Never accept a recipe or its restriction tags from the client.
+            body = read_json()
+            if not isinstance(body, dict):
+                raise BridgeError("Expected a reply object.")
+            payload = body.copy()
+            if "replacement" in payload:
+                raise BridgeError("Choose a recipe by id.")
+            if "swap_id" in payload:
+                from ui import dinners
+                change = payload.get("change")
+                if not isinstance(change, list) or len(change) != 1 or payload.get("approved"):
+                    raise BridgeError("Choose one dinner to swap.")
+                options, by_id = dinners.swaps(run, change[0])
+                rid = payload.pop("swap_id")
+                if not isinstance(rid, str) or rid not in {c["recipe_id"] for c in options["choices"]}:
+                    raise BridgeError("That recipe is unavailable for this menu.", 409)
+                payload["replacement"] = by_id[rid].model_dump()
+            run.reply(payload)
             return response({"ok": True})
         if method == "POST" and parts[2:] == ["feedback"]:
             return response({"feedback": runs.save_feedback(run, read_json())})

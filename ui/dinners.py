@@ -2,8 +2,8 @@
 import json
 from functools import cache
 
-from meal_agent import evals, guardrails, planner
-from meal_agent.models import Recipe
+from meal_agent import evals, guardrails, interactive, planner
+from meal_agent.models import Household, PantryItem, Recipe, WeekScope
 from ui import llm
 from ui.recipe_index import OUTPUT
 
@@ -73,3 +73,47 @@ def check(selected, household, scope, pantry, store):
     if guardrails.check_cap(quote, scope.cap_cents):
         return "Over the weekly budget", quote.total_cents
     return None, quote.total_cents
+
+
+def swaps(run, meal_id):
+    """Check each replacement in the context of the current menu and pantry answers."""
+    from ui.runs import BridgeError
+
+    view = run.view()
+    pending = next((e for e in view["events"] if e["seq"] == view["waiting"]), None)
+    if not pending or pending["type"] != "menu_approval":
+        raise BridgeError("This menu is no longer waiting for changes.", 409)
+    meals = pending["data"]["meals"]
+    if not isinstance(meal_id, str) or meal_id not in meals:
+        raise BridgeError("Unknown dinner.", 404)
+    started = next(e["data"] for e in view["events"] if e["type"] == "started")
+    household = Household.model_validate(started["household"])
+    scope = WeekScope.model_validate(started["scope"])
+    pantry = {item["ingredient"]: PantryItem.model_validate(item) for item in started["pantry"]}
+    for event in view["events"]:
+        if event["type"] == "answer":
+            data = event["data"]
+            key = data["ingredient"]
+            pantry[key] = PantryItem(ingredient=key, quantity=data["quantity"] or 0,
+                                     unit=data["unit"], confirmed=True)
+
+    _, base, _, spec = evals.setup()
+    scenario = interactive.scenario(spec, run.args["scenario"])
+    store = evals.make_store(scenario.get("catalog"))
+    added = [Recipe.model_validate(r) for r in run.args.get("extra_recipes", [])]
+    by_id = {r.id: r for r in base + added + recipes(household)}
+    choices = []
+    for recipe in by_id.values():
+        if recipe.id == meals[meal_id]:
+            continue
+        menu = [recipe if s.id == meal_id else by_id[meals[s.id]] for s in scope.meals]
+        reason, total = check(menu, household, scope, pantry, store)
+        # A household may need multiple swaps to bring the draft under budget.
+        # Only pricing overruns return a total. Missing products or restrictions never do.
+        if total is not None:
+            choices.append({"recipe_id": recipe.id, "name": recipe.name, "minutes": recipe.prep_minutes,
+                            "total_cents": total, "over_cap": bool(reason), "on_menu": recipe.id in meals.values(),
+                            "source": source(recipe.id) if recipe.id in records() else None})
+    choices.sort(key=lambda c: (c["over_cap"], c["on_menu"], c["total_cents"], c["name"]))
+    return {"choices": choices, "cap_cents": scope.cap_cents, "waiting": view["waiting"],
+            "current": by_id[meals[meal_id]].name}, by_id
