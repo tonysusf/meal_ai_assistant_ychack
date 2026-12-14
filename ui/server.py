@@ -41,7 +41,6 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from ui.auth import Auth
-from ui import cart_jobs
 from ui.runs import BridgeError, Runs
 from ui.meals import MealError
 
@@ -70,19 +69,6 @@ def ideas_api(runs: Runs, method: str, parts: list[str], query: dict, read_json)
     pantry = ideas.pantry_state(runs.memory, scenario)
     store = evals.make_store(scenario.get("catalog"))
     wants = runs.wants.get(scenario_id)
-    kinds = {slot.kind for slot in scope.meals}
-    avoid = {rule for person in household.people for rule in person.strict_restrictions}
-
-    def new_card(recipe, steps, *rest):
-        """The card for a recipe the model wrote: the usual checks, plus the recipe itself."""
-        card = ideas.card(recipe, *rest)
-        card.update(generated=True, steps=steps, contains=recipe.contains, servings=recipe.servings,
-                    ingredients=[ideas.amount(i.quantity, i.unit, i.ingredient) for i in recipe.ingredients],
-                    recipe=recipe.model_dump(exclude={"penalty", "id"}) | {"steps": steps})
-        if card["unavailable"]:  # the practice store cannot supply it, so it cannot be planned and bought
-            card["can_plan"] = False
-        return card
-
     if method == "GET" and parts == []:
         text = query.get("q", [""])[0][:200]
         # OpenAI reads the message when a key is set on the server; without one, or if the
@@ -90,24 +76,14 @@ def ideas_api(runs: Runs, method: str, parts: list[str], query: dict, read_json)
         # what to buy) is worked out here, never by the model.
         from ui import llm
 
-        units = {i.ingredient: i.unit for r in recipes for i in r.ingredients}
-        read = llm.understand(text, recipes, {
-            "kinds": kinds, "max_minutes": scope.max_cook_minutes, "avoid": avoid,
-            "pantry": [{"id": i.ingredient, "unit": i.unit} for i in pantry.values() if i.quantity > 0],
-            "store": [{"id": k, "unit": units.get(k, "each")} for k in store.catalog]})
-        found = written = None
+        read = llm.understand(text, recipes)
         if read:
             found = next((r for r in recipes if r.id == read["recipe_id"]), None)
-            if found is None and read["recipe"]:
-                written = llm.clean_recipe(read["recipe"], kinds, avoid)
-            if found is None and written is None and read["intent"] == "add_meal":
+            if found is None and read["intent"] == "add_meal":
                 found = ideas.find(text, recipes)
         else:
             found = ideas.find(text, recipes)
-        match = ideas.card(found, household, scope, pantry, store) if found else None
-        if written:
-            match = new_card(*written, household, scope, pantry, store)
-        return {"asked": text, "match": match,
+        return {"asked": text, "match": ideas.card(found, household, scope, pantry, store) if found else None,
                 "known": [r.name for r in recipes], "wants": wants,
                 "intent": read["intent"] if read else None, "reply": read["reply"] if read else None,
                 "llm": llm.model() if read else None}
@@ -116,17 +92,6 @@ def ideas_api(runs: Runs, method: str, parts: list[str], query: dict, read_json)
                 "pantry": [ideas.amount(i.quantity, i.unit, i.ingredient) for i in pantry.values() if i.quantity > 0]}
     if method == "POST" and parts == ["want"]:
         recipe = next((r for r in recipes if r.id == body.get("recipe_id")), None)
-        if recipe is None and isinstance(body.get("recipe"), dict):
-            # A recipe the model wrote, sent back by the app: check and tag it again, then keep it.
-            from ui import book, llm
-
-            written = llm.clean_recipe(body["recipe"], kinds, avoid)
-            if written is None:
-                raise BridgeError("that recipe could not be read")
-            if not new_card(*written, household, scope, pantry, store)["can_plan"]:
-                raise BridgeError("that recipe is not safe or not possible for this household, so it cannot be added", 409)
-            book.add(runs.memory, *written)
-            return {"wants": runs.wants.add(scenario_id, written[0].id), "name": written[0].name}
         if recipe is None:
             raise BridgeError("no such recipe", 404)
         if not ideas.card(recipe, household, scope, pantry, store)["can_plan"]:
@@ -198,8 +163,7 @@ def dispatch(runs: Runs, output: Path, method: str, parts: list[str], query: dic
             "llm": __import__("ui.llm", fromlist=["x"]).enabled(),  # is a model reading the chat box (never the key)
             # Live shopping: which stores, whether Notte is set up, and whether a
             # signed-in store profile exists (needed to check out).
-            "instacart": cart_jobs.enabled(),
-            "live": {"stores": [], "ready": False, "signed_in": False} if runs.hosted or cart_jobs.enabled() else {
+            "live": {"stores": [], "ready": False, "signed_in": False} if runs.hosted else {
                 "stores": interactive.live_stores(), "ready": bool(os.getenv("NOTTE_API_KEY")),
                 "signed_in": bool(runs.link.profile_id())},
             # Where traces can be opened; null when tracing is off.
@@ -219,10 +183,7 @@ def dispatch(runs: Runs, output: Path, method: str, parts: list[str], query: dic
     if parts == ["runs"]:
         if method == "GET":
             return response({"runs": runs.list()})
-        options = read_json()
-        if cart_jobs.enabled() and options.get("store") == "live":
-            raise BridgeError("Use the Instacart cart after approving your menu.", 409)
-        return response(runs.start(options).view(), HTTPStatus.CREATED)
+        return response(runs.start(read_json()).view(), HTTPStatus.CREATED)
     if method == "POST" and parts == ["memory", "reset"]:
         read_json()
         runs.forget()
@@ -327,15 +288,8 @@ def make_handler(output: Path, local: bool, transport):
                     body = self.read_json() if method == "POST" else {}
                     result = auth.handle(method, parts[2:], body, origin=self.headers.get("Origin"),
                                          host=self.headers.get("Host"))
-                    if method == "POST":
-                        cart_jobs.expire_guest(auth)
                     return self.send_json(result, headers=auth.headers)
                 active = for_account(auth)
-                if cart_jobs.enabled() and parts[1:2] in (["store"], ["cart-runs"]):
-                    body = self.read_json() if method == "POST" else {}
-                    result = cart_jobs.handle(auth, False, method, parts[1:], body, self.headers.get("Origin"),
-                                              self.headers.get("Host", ""), active)
-                    return self.send_json(result, headers=auth.headers)
                 self.send_json(*dispatch(active, active.output, method, parts[1:], parse_qs(url.query), self.read_json),
                                headers=auth.headers)
             except BridgeError as exc:
@@ -381,22 +335,11 @@ def serve(host: str, port: int, output: Path, local: bool, say=print) -> None:
     say(f"Demo UI on http://{display_host}:{server.server_port}  (runs: {'this computer' if local else 'smol cloud'})")
     if host not in ("127.0.0.1", "localhost", "::1"):
         say("Warning: anyone who can reach this address can approve an order.")
-    def maintain():
-        while not closing.wait(300):
-            try:
-                cart_jobs.sweep()
-            except BridgeError:
-                continue
-
-    closing = threading.Event()
-    if cart_jobs.enabled():
-        threading.Thread(target=maintain, daemon=True).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         say("Stopping")
     finally:
-        closing.set()
         for account in list(server.RequestHandlerClass.account_runs.values()):
             account.shutdown()
         server.server_close()
