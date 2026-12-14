@@ -34,6 +34,9 @@ def find(text: str, recipes: list[Recipe]) -> Recipe | None:
     for recipe in recipes:
         name = words(recipe.name)
         other = set().union(*(words(t) for t in recipe.tags), *(words(i.ingredient) for i in recipe.ingredients))
+        # Avoid matching an unknown dish on one word in a long library title.
+        if recipe.id.startswith("pdr_") and not (asked <= name | other or name <= asked):
+            continue
         score = 3 * len(asked & name) + len(asked & (other - name))
         if score > best_score:
             best, best_score = recipe, score

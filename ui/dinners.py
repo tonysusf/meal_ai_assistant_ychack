@@ -1,9 +1,11 @@
 """Reviewed Public Domain Recipes adaptations, keyed by their permanent source slug."""
+import json
 from functools import cache
 
 from meal_agent import evals, guardrails, planner
 from meal_agent.models import Recipe
 from ui import llm
+from ui.recipe_index import OUTPUT
 
 
 @cache
@@ -15,11 +17,18 @@ def source(recipe_id):
     return "https://publicdomainrecipes.com/" + records()[recipe_id]["slug"] + "/"
 
 
+@cache
+def titles():
+    return {r["url"]: r["name"] for r in json.loads(OUTPUT.read_text(encoding="utf-8"))}
+
+
 def recipes(household):
     products = evals.load("catalog.json")["products"]
     rules = {r for p in household.people for r in p.strict_restrictions}
     result = []
     for rid, row in records().items():
+        if source(rid) not in titles():
+            continue
         lines = []
         tags = set()
         for key, (qty, unit) in row["ingredients"].items():
@@ -32,7 +41,7 @@ def recipes(household):
             if not lines or not 0 < row["minutes"] <= 60 or not row["steps"] or row["servings"] <= 0:
                 continue
             tags.update(llm.allergens_in(list(row["ingredients"]) + list(tags), rules))
-            result.append(Recipe(id=rid, name=row["slug"].replace("-", " ").title(),
+            result.append(Recipe(id=rid, name=titles()[source(rid)],
                                  kind="dinner", servings=row["servings"], prep_minutes=row["minutes"],
                                  ingredients=lines, contains=sorted(tags), tags=list(row["ingredients"])))
     return result

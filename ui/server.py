@@ -135,7 +135,9 @@ def ideas_api(runs: Runs, method: str, parts: list[str], query: dict, read_json)
                 "intent": read["intent"] if read else None, "reply": read["reply"] if read else None,
                 "llm": llm.model() if read else None}
     if method == "GET" and parts == ["pantry"]:
-        return {"ideas": ideas.from_pantry(recipes, household, scope, pantry, store), "wants": wants,
+        available = [c for c in map(checked, recipes) if c["can_plan"]]
+        available.sort(key=lambda c: (len(c["to_buy"]), c["estimate_cents"], c["name"]))
+        return {"ideas": available, "wants": wants,
                 "pantry": [ideas.amount(i.quantity, i.unit, i.ingredient) for i in pantry.values() if i.quantity > 0]}
     if method == "POST" and parts == ["want"]:
         recipe = next((r for r in recipes if r.id == body.get("recipe_id")), None)
