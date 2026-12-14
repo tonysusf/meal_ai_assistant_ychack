@@ -9,6 +9,7 @@
     POST /api/runs/<id>/cancel
     POST /api/runs/<id>/feedback     how the order was  {amount: just_right|too_much|ran_out, note}
     GET  /api/runs/<id>/meals        what the run planned, with cook-along steps
+    GET  /api/runs/<id>/recipe?meal=<slot>[&warm=1]   one planned meal: the recipe and why it was chosen
     POST /api/runs/<id>/meals/<meal>/cooked   cooked and rated  {ratings, leftovers, again, note, minutes}
     POST /api/memory/reset           forget pantry confirmations, cooked meals and ratings
     GET  /api/ideas?q=<phrase>       what a chat message wants (OpenAI when OPENAI_API_KEY is set, else word match)
@@ -241,6 +242,17 @@ def dispatch(runs: Runs, output: Path, method: str, parts: list[str], query: dic
             return response({"ok": True})
         if method == "POST" and parts[2:] == ["feedback"]:
             return response({"feedback": runs.save_feedback(run, read_json())})
+        if method == "GET" and parts[2:] == ["recipe"]:
+            # One planned meal opened up: the recipe and why it was chosen (ui/recipe_view.py).
+            from meal_agent import interactive
+            from ui import ideas, recipe_view
+
+            _, recipes, _, spec = runs.home.setup()
+            pantry = ideas.pantry_state(runs.memory, interactive.scenario(spec, run.args.get("scenario", "memory_demo")))
+            found = recipe_view.view(run, query.get("meal", [""])[0], recipes, pantry, runs.memory, "warm" in query)
+            if found is None:
+                raise BridgeError("no such meal in this run's menu", 404)
+            return response(found)
         if len(parts) >= 3 and parts[2] == "meals":
             from meal_agent import evals
 
