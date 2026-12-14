@@ -19,7 +19,7 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
-from meal_agent.models import Authorization, Plan, Question, Quote
+from meal_agent.models import Authorization, Plan, Question, Quote, Recipe
 
 EVENTS = "events.jsonl"
 REPLIES = "replies.jsonl"
@@ -28,6 +28,7 @@ REPLIES = "replies.jsonl"
 class MenuDecision(BaseModel):
     approved: bool
     change: list[str] = []  # meal ids the user wants replaced; replan only these
+    replacement: Recipe | None = None  # resolved from a recipe id by the server
 
 
 class WaitTimeout(Exception):
@@ -117,8 +118,9 @@ class Mailbox(Hooks):
         except WaitTimeout:
             return MenuDecision(approved=False)
         change = [m for m in reply.get("change") or [] if m in plan.meals]
-        decision = MenuDecision(approved=reply.get("approved") is True and not change, change=change)
-        self.emit("menu_decision", **decision.model_dump())
+        decision = MenuDecision(approved=reply.get("approved") is True and not change, change=change,
+                                replacement=reply.get("replacement") if len(change) == 1 else None)
+        self.emit("menu_decision", **decision.model_dump(exclude_none=True))
         return decision
 
     def approve_cart(self, quote: Quote, auth: Authorization) -> bool:

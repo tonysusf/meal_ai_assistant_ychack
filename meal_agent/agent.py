@@ -108,11 +108,24 @@ def _run(household, scope, recipes, store, ledger, answer, contingency, label, h
             if decision.change:
                 before = dict(plan.meals)
                 try:
-                    plan = traced(f"replan {','.join(decision.change)}", "span", planner.replan)(
-                        plan, decision.change, household, scope, recipes, pantry, excluded)
+                    if decision.replacement:
+                        mid = decision.change[0]
+                        slot = next(s for s in scope.meals if s.id == mid)
+                        chosen = decision.replacement
+                        if len(decision.change) != 1 or not planner.eligible(chosen, slot, household, scope):
+                            raise planner.NoEligibleRecipe(mid)
+                        # Keep the chosen recipe available for pantry refreshes and cart repairs.
+                        recipes = [r for r in recipes if r.id != chosen.id] + [chosen]
+                        excluded.setdefault(mid, set()).add(before[mid])
+                        excluded[mid].discard(chosen.id)
+                        plan = planner.build(plan.version + 1, before | {mid: chosen.id},
+                                             household, scope, recipes, pantry)
+                    else:
+                        plan = traced(f"replan {','.join(decision.change)}", "span", planner.replan)(
+                            plan, decision.change, household, scope, recipes, pantry, excluded)
                 except planner.NoEligibleRecipe as exc:
                     for mid in decision.change:  # nothing changed, so nothing was rejected
-                        excluded[mid].discard(before[mid])
+                        excluded.get(mid, set()).discard(before[mid])
                     log.append(f"user asked to change {decision.change}: no other eligible recipe for {exc}")
                     hooks.emit("menu_change_failed", meal_ids=decision.change, no_recipe_for=str(exc))
                     continue
