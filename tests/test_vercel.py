@@ -124,3 +124,33 @@ def test_changing_week_length_keeps_previous_meals(request_app):
     request_app(path + "/meals/dinner-7/cooked", {"ratings": {"p1": "liked"}})
     next_run = request_app("/api/runs", {"scenario": "normal"}, status=201)
     assert len(next_run["events"][0]["data"]["scope"]["meals"]) == 1
+
+
+@pytest.mark.parametrize("scenario", ["normal", "memory_demo"])
+def test_rebuild_waiting_draft_after_changing_two_meals_to_four(request_app, scenario):
+    home = {"people": [{"name": "Jo"}], "cap_cents": 20000, "max_cook_minutes": 45}
+    request_app("/api/household", {**home, "meals_per_week": 2})
+    old = request_app("/api/runs", {"scenario": scenario}, status=201)
+    assert len(old["events"][0]["data"]["scope"]["meals"]) == 2
+    change = {"replace_draft": old["id"]}
+    request_app("/api/runs", change, status=409)  # no change to limits
+    request_app("/api/household", {**home, "meals_per_week": 4})
+    new = request_app("/api/runs", change, status=201)
+    assert new["args"]["scenario"] == scenario
+    assert len(new["events"][0]["data"]["scope"]["meals"]) == 4
+    plan = next(e["data"]["plan"] for e in new["events"] if e["type"] == "plan")
+    assert len(plan["meals"]) == 4
+    assert request_app("/api/runs/" + old["id"])["state"] == "cancelled"
+    assert request_app("/api/runs/" + new["id"])["state"] == "running"
+    request_app("/api/runs", change, status=409)
+
+
+def test_rebuild_draft_cannot_replace_an_approved_menu(request_app):
+    home = {"people": [{"name": "Jo"}], "cap_cents": 20000}
+    request_app("/api/household", {**home, "meals_per_week": 2})
+    old = request_app("/api/runs", {"scenario": "normal"}, status=201)
+    path = "/api/runs/" + old["id"]
+    request_app(path + "/reply", {"reply_to": old["waiting"], "approved": True})
+    request_app("/api/household", {**home, "meals_per_week": 4})
+    request_app("/api/runs", {"replace_draft": old["id"]}, status=409)
+    assert request_app(path)["events"][-1]["type"] == "cart_approval"

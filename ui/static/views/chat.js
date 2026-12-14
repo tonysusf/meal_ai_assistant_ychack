@@ -51,7 +51,7 @@ function useWhatWeHave(redraw) {
     const ready = ideas.filter((idea) => !idea.to_buy.length);
     said.push(['agent', `${pantry.length ? `The pantry has ${pantry.join(', ')}. ` : 'The pantry is empty. '}${
       ready.length ? 'These need no shopping:' : 'Nothing can be made from that alone. These need the least bought:'}`]);
-    for (const idea of (ready.length ? ready : ideas).slice(0, 2)) said.push(['card', idea]);
+    for (const idea of (ready.length ? ready : ideas).slice(0, household.meals_per_week)) said.push(['card', idea]);
   }).catch((error) => said.push(['agent', `I couldn't check the pantry: ${error.message}`])).finally(redraw);
 }
 
@@ -116,11 +116,6 @@ function setup(view, shell, redraw) {
 }
 
 function starter(view, shell, redraw) {
-  if (!household) {
-    api.household(demo.scenario).then((data) => { household = data; redraw(); })
-      .catch((error) => { household = { saved: true }; redraw(); shell.setStatus(`Offline: ${error.message}`); });
-    return;
-  }
   if (!household.saved) return setup(view, shell, redraw);
   const arrow = '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M10 5l7 7-7 7"/></svg>';
   view.append(html`
@@ -130,7 +125,7 @@ function starter(view, shell, redraw) {
         <p>Name a meal, a craving or a day. I work out who it suits, what's in the pantry and what to buy.</p>
       </div>
       <button class="starter lime" id="plan-week">
-        <span class="stack tight"><span class="display">Plan the whole week</span><span class="small">Every meal for the household, then the shop</span></span>${arrow}
+        <span class="stack tight"><span class="display">Plan the whole week</span><span class="small">${esc(household.meals_per_week)} ${household.meals_per_week === 1 ? 'meal' : 'meals'} · up to ${esc(household.max_cook_minutes)} min each</span></span>${arrow}
       </button>
       <button class="starter orchid" id="add-meal">
         <span class="stack tight"><span class="display">Add a meal</span><span class="small">Name a dish or an ingredient</span></span>${arrow}
@@ -221,9 +216,25 @@ function openRecipe(meal) {
 
 export function render(view, shell) {
   household = null;  // look again each time Chat opens: it may just have been set up
+  let left = false;
+  let refreshed = false;
   extras.authOn = authOn();
   extras.signedIn = signedIn();
   function draw() {
+    if (left || !household) return;
+    const scope = run.events.find(e => e.type === 'started')?.data.scope;
+    const changed = scope && (scope.meals.length !== household.meals_per_week
+      || scope.max_cook_minutes !== household.max_cook_minutes || scope.cap_cents !== household.cap_cents);
+    const approved = run.events.some(e => e.type === 'menu_decision' && e.data.approved);
+    if (changed && !run.busy) {
+      // Finished orders stay in Eat. A pending draft must use the new limits before approval.
+      if (['finished', 'failed', 'cancelled'].includes(run.state)) return clear();
+      const waiting = run.events.find(e => e.seq === run.waiting)?.type;
+      if (!refreshed && !approved && ['question', 'menu_approval'].includes(waiting)) {
+        refreshed = true;
+        return start({ replace_draft: run.id });
+      }
+    }
     shell.setStatus(statusLine(run));
     if (!run.state) {
       view.replaceChildren();
@@ -238,6 +249,10 @@ export function render(view, shell) {
     const note = view.querySelector('#feedback-note');
     const typed = note ? note.value : '';
     view.replaceChildren(...thread(run, config, extras));
+    if (changed && approved) {
+      view.append(html`<p class="notice">This menu was already approved. Your next plan will use the saved House rules
+        (${esc(household.meals_per_week)} meals, up to ${esc(household.max_cook_minutes)} min each).</p>`);
+    }
     // Real Instacart shopping on and the menu approved: the chat has handed over to the shop.
     const handed = Boolean(config?.instacart && run.state === 'running'
       && run.events.find((e) => e.seq === run.waiting)?.type === 'cart_approval');
@@ -289,10 +304,18 @@ export function render(view, shell) {
 
   view.addEventListener('click', onClick);
   const unsubscribe = subscribe(draw);
-  draw();
-  resume();
+  // Resolve the saved rules and any resumed plan before showing an approval button.
+  view.append(html`<p role="status">Checking House rules…</p>`);
+  Promise.all([api.household(demo.scenario), resume()]).then(([data]) => {
+    if (left) return;
+    household = data;
+    draw();
+  }).catch(error => {
+    if (!left) view.replaceChildren(html`<p role="alert">Couldn't check House rules. ${esc(error.message)}</p>`);
+  });
   if (!config) api.config().then((loaded) => { config = loaded; if (run.state) draw(); }).catch(() => {});
   return () => {
+    left = true;
     unsubscribe();
     view.removeEventListener('click', onClick);
   };

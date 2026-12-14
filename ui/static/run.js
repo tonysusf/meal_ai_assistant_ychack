@@ -46,9 +46,12 @@ async function follow() {
     if (mine !== generation) return;
     try {
       const last = run.events.length ? run.events[run.events.length - 1].seq : 0;
-      take(await api.run(run.id, last));
+      const latest = await api.run(run.id, last);
+      if (mine !== generation) return;  // a replacement menu started during this request
+      take(latest);
       failures = 0;
     } catch (error) {
+      if (mine !== generation) return;
       failures += 1;
       if (failures >= 5) {
         run.state = 'failed';
@@ -76,13 +79,16 @@ export async function start(options) {
 
 // After a page reload, pick up a run that is still going.
 export async function resume() {
-  if (run.id) return;
+  if (run.id || live()) return;
+  const mine = generation;
   try {
     const { runs } = await api.runs();
     const active = runs.find((r) => r.state === 'starting' || r.state === 'running');
-    if (!active || run.id) return;
+    if (!active || run.id || mine !== generation) return;
+    const latest = await api.run(active.id, 0);
+    if (mine !== generation) return;
     run.events = [];
-    take(await api.run(active.id, 0));
+    take(latest);
     changed();
     follow();
   } catch { /* the chat screen reports an unreachable agent itself */ }
