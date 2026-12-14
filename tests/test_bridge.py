@@ -1060,3 +1060,42 @@ def test_openai_can_write_a_new_recipe_and_the_code_still_decides_what_is_safe(a
     # A malformed recipe is dropped rather than shown.
     fake.content = json.dumps({"intent": "add_meal", "recipe_id": None, "reply": "Hmm.", "recipe": {"name": "Soup", "ingredients": "water"}})
     assert api("GET", "/api/ideas?q=moon+cheese&scenario=normal")[1]["match"] is None
+
+
+def test_a_planned_meal_opens_to_its_recipe_and_a_note_on_why_it_was_chosen(api, monkeypatch):
+    from ui import llm
+
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    _, run = api("POST", "/api/runs", {"scenario": "normal"})
+    for _ in range(300):
+        _, view = api("GET", f"/api/runs/{run['id']}")
+        waiting = next((e for e in view["events"] if e["seq"] == view["waiting"]), None)
+        if waiting and waiting["type"] == "menu_approval":
+            break
+        if waiting:
+            api("POST", f"/api/runs/{run['id']}/reply", {"reply_to": waiting["seq"], "quantity": 1})
+        time.sleep(0.05)
+    plan = [e["data"]["plan"] for e in view["events"] if e["type"] == "plan"][-1]
+    meal = next(iter(plan["meals"]))
+
+    status, recipe = api("GET", f"/api/runs/{run['id']}/recipe?meal={meal}")
+    assert status == 200 and recipe["recipe_id"] == plan["meals"][meal]
+    assert recipe["ingredients"] and recipe["steps"] and recipe["written_by"] is None
+    assert "Jo" in recipe["why"] and "peanut" in recipe["why"] and "minutes" in recipe["why"]  # from facts, by name
+
+    # With a key, OpenAI words it. People go out as tokens and their names come back in here.
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-not-real")
+    fake = FakeOpenAI(json.dumps({"note": "{p1} gets the rice they love and {p2} can relax: no peanuts anywhere."}))
+    monkeypatch.setattr(llm.urllib.request, "urlopen", fake)
+    _, warm = api("GET", f"/api/runs/{run['id']}/recipe?meal={meal}&warm=1")
+    assert warm["why"] == "Sam gets the rice they love and Jo can relax: no peanuts anywhere." and warm["written_by"]
+    sent = fake.requests[0].data.decode()
+    assert "{p1}" in sent and "Sam" not in sent and "Jo" not in json.loads(sent)["messages"][1]["content"]
+
+    # If the model fails, or invents a person, the plain note stands.
+    for broken in (TimeoutError(), json.dumps({"note": "{p9} will love it."}), "nonsense"):
+        monkeypatch.setattr(llm.urllib.request, "urlopen", FakeOpenAI(broken))
+        _, kept = api("GET", f"/api/runs/{run['id']}/recipe?meal={meal}&warm=1")
+        assert kept["written_by"] is None and "Jo" in kept["why"]
+    assert api("GET", f"/api/runs/{run['id']}/recipe?meal=brunch-9")[0] == 404
+    api("POST", f"/api/runs/{run['id']}/cancel", {})
